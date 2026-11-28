@@ -46,15 +46,15 @@
 #define BIG_R      9.0f
 #define LABEL_Y    (ROW_Y + SMALL_H + 26) /* titeln under de små korten */
 
-/* biblioteket: rutnät med 5 kolumner */
+/* biblioteket: rutnät med 4 kolumner */
 #define LIB_MARGIN 16.0f
-#define GRID_COLS  5
+#define GRID_COLS  4
 #define GRID_GAP   7.0f
 #define GRID_Y     72.0f   /* första radens överkant */
 #define CELL_W     ((SCREEN_W - 2 * LIB_MARGIN - (GRID_COLS - 1) * GRID_GAP) / GRID_COLS)
 #define CELL_H     (CELL_W * 80.0f / 144.0f) /* ikonernas format */
 #define ROW_STEP   (CELL_H + 10.0f)
-#define GRID_ROWS  3       /* hela rader som syns */
+#define GRID_ROWS  2       /* hela rader som syns med de större korten */
 #define FOOTER_Y   242.0f  /* dockad fotlist längst ner (delas av alla skärmar) */
 #define GRID_BOTTOM FOOTER_Y /* rutnätet klipps här, ovanför fotlisten */
 
