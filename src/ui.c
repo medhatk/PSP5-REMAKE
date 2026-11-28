@@ -105,6 +105,7 @@ typedef struct {
     u32 played; /* högre = spelat senare, 0 = aldrig */
     int rank;   /* plats i egen ordning (1 = först), 0 = ingen */
     u8 pinned;
+    u8 tab_override; /* 0 = automatic, 1 = Apps, 2 = Games */
 } Meta;
 
 static Meta *s_meta;
@@ -206,6 +207,92 @@ static void set_rank(int i, int line, int lines)
 }
 static void set_pinned(int i, int line, int lines) { s_meta[i].pinned = 1; }
 
+static void tab_meta_load(const EntryList *l)
+{
+    char path[96];
+    snprintf(path, sizeof(path), "%s/tabs.txt", g_data_dir);
+    SceUID fd = sceIoOpen(path, PSP_O_RDONLY, 0);
+    if (fd < 0)
+        return;
+    int size = sceIoLseek32(fd, 0, PSP_SEEK_END);
+    sceIoLseek32(fd, 0, PSP_SEEK_SET);
+    char *buf = size > 0 && size <= 2 * 1024 * 1024 ? malloc(size + 1) : NULL;
+    int n = buf ? sceIoRead(fd, buf, size) : -1;
+    sceIoClose(fd);
+    KeyRef *refs = n > 0 && l->count ? malloc(l->count * sizeof(KeyRef)) : NULL;
+    if (!buf || n <= 0 || (l->count && !refs)) {
+        free(refs);
+        free(buf);
+        return;
+    }
+    buf[n] = 0;
+    for (int i = 0; i < l->count; i++)
+        refs[i] = (KeyRef){ key_hash(l->items[i].path), i };
+    if (l->count > 1)
+        qsort(refs, l->count, sizeof(KeyRef), cmp_ref);
+    for (char *p = buf; *p;) {
+        char *end = strchr(p, '\n');
+        if (end)
+            *end = 0;
+        int len = strlen(p);
+        if (len && p[len - 1] == '\r')
+            p[len - 1] = 0;
+        if ((p[0] == 'A' || p[0] == 'G') && p[1] == '|') {
+            char *key = p + 2;
+            u32 h = key_hash(key);
+            int lo = 0, hi = l->count;
+            while (lo < hi) {
+                int mid = (lo + hi) / 2;
+                if (refs[mid].h < h)
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+            for (; lo < l->count && refs[lo].h == h; lo++)
+                if (!strcmp(l->items[refs[lo].i].path, key))
+                    s_meta[refs[lo].i].tab_override = p[0] == 'A' ? 1 : 2;
+        }
+        if (!end)
+            break;
+        p = end + 1;
+    }
+    free(refs);
+    free(buf);
+}
+
+static int tab_meta_save(const EntryList *l)
+{
+    int count = 0;
+    for (int i = 0; i < l->count; i++)
+        count += s_meta[i].tab_override != 0;
+    size_t cap = (size_t)count * (sizeof(l->items[0].path) + 3) + 1;
+    char *buf = malloc(cap);
+    if (!buf)
+        return 0;
+    size_t len = 0;
+    for (int i = 0; i < l->count; i++) {
+        if (!s_meta[i].tab_override)
+            continue;
+        int n = snprintf(buf + len, cap - len, "%c|%s\n",
+                         s_meta[i].tab_override == 1 ? 'A' : 'G', l->items[i].path);
+        if (n < 0 || (size_t)n >= cap - len) {
+            free(buf);
+            return 0;
+        }
+        len += (size_t)n;
+    }
+    char path[96];
+    snprintf(path, sizeof(path), "%s/tabs.txt", g_data_dir);
+    SceUID fd = sceIoOpen(path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
+    int ok = fd >= 0;
+    if (ok) {
+        ok = sceIoWrite(fd, buf, len) == (int)len;
+        sceIoClose(fd);
+    }
+    free(buf);
+    return ok;
+}
+
 static void meta_load(const EntryList *l)
 {
     free(s_meta);
@@ -217,6 +304,7 @@ static void meta_load(const EntryList *l)
     keyfile_apply(l, "played.txt", set_played);
     keyfile_apply(l, "order.txt", set_rank);
     keyfile_apply(l, "pins.txt", set_pinned);
+    tab_meta_load(l);
 }
 
 /* Skriver nycklarna för listindexen idx[0..n) till <data>/<name>, en per rad */
@@ -388,6 +476,8 @@ static int cmp_row(const void *a, const void *b)
         return x->type == ENTRY_UMD ? -1 : 1;
     if (mx->pinned != my->pinned)
         return mx->pinned ? -1 : 1;
+    if ((mx->tab_override != 0) != (my->tab_override != 0))
+        return mx->tab_override ? -1 : 1;
     if ((mx->pinned || g_all_games) && mx->rank != my->rank) /* utan plats (nya spel) sist */
         return (u32)(mx->rank - 1) < (u32)(my->rank - 1) ? -1 : 1;
     if (mx->played != my->played)
@@ -421,10 +511,16 @@ static int is_dupe(const EntryList *l, int i)
     return 0;
 }
 
-static int is_app_entry(const Entry *e)
+static int is_app_entry(const Entry *e, int index)
 {
     if (e->type == ENTRY_UMD)
         return 0;
+    if (s_meta && index >= 0 && index < s_meta_n) {
+        if (s_meta[index].tab_override == 1)
+            return 1;
+        if (s_meta[index].tab_override == 2)
+            return 0;
+    }
     if (!strncasecmp(e->category, "s_", 2))
         return 1;
     if (!strncasecmp(e->category, "g_", 2))
@@ -438,8 +534,9 @@ static void finalize_row_view(Ui *ui, int tab)
     if (!v->idx)
         return;
     qsort(v->idx, v->count, sizeof(int), cmp_row);
-    int keep = 0; /* skivan och fästa kort står alltid kvar */
-    while (keep < v->count && (ui->list->items[v->idx[keep]].type == ENTRY_UMD || meta(v->idx[keep])->pinned))
+    int keep = 0; /* skivan, fästa och manuellt flyttade kort står alltid kvar */
+    while (keep < v->count && (ui->list->items[v->idx[keep]].type == ENTRY_UMD || meta(v->idx[keep])->pinned ||
+                               meta(v->idx[keep])->tab_override))
         keep++;
     /* i en vald kategori syns alla dess kort – gränsen gäller bara "Alla" (issue #39) */
     if (!g_all_games && !ui->cat[tab] && v->count > keep + RECENT_GAMES)
@@ -455,7 +552,7 @@ static void build_views(Ui *ui)
             continue;
         const Entry *e = &ui->list->items[i];
         int c = cat_of(e);
-        int primary = is_app_entry(e) ? TAB_APPS : TAB_GAMES;
+        int primary = is_app_entry(e, i) ? TAB_APPS : TAB_GAMES;
         s_cat_n[primary][c]++;
         s_cat_n[TAB_LIBRARY][c]++;
         if (c) { /* "Alla" räknar även korten i kategorierna (issue #39) */
@@ -474,7 +571,7 @@ static void build_views(Ui *ui)
             continue;
         const Entry *e = &ui->list->items[i];
         int c = cat_of(e);
-        int primary = is_app_entry(e) ? TAB_APPS : TAB_GAMES;
+        int primary = is_app_entry(e, i) ? TAB_APPS : TAB_GAMES;
         LoaderView *pv = &ui->views[primary];
         /* UMD-skivan syns i alla spelkategorier; appar filtreras till TAB_APPS och alla ligger i Bibliotek */
         if (pv->idx && (!ui->cat[primary] || c == ui->cat[primary] || e->type == ENTRY_UMD))
@@ -777,7 +874,7 @@ void ui_relist(Ui *ui, int removed_front, int added_front)
 
 /* □-menyn för valt kort: Fäst, Flytta (i Spel-raden: fästa kort, eller alla när raden visar
  * alla spel – issue #31) och i biblioteket sorteringen */
-enum { MI_PIN, MI_MOVE, MI_SORT, MI_INFO, MI_SAVEDATA };
+enum { MI_PIN, MI_MOVE, MI_TAB, MI_SORT, MI_INFO, MI_SAVEDATA };
 
 static int has_valid_game_id(const Entry *e)
 {
@@ -804,6 +901,8 @@ static int menu_items(const Ui *ui, int out[5])
     }
     out[n++] = MI_PIN;
     out[n++] = MI_INFO;
+    if ((ui->tab == TAB_GAMES || ui->tab == TAB_APPS) && s_meta && sel >= 0)
+        out[n++] = MI_TAB;
     if ((ui->tab == TAB_GAMES || ui->tab == TAB_APPS) && s_meta && (g_all_games || meta(ui_selected(ui))->pinned))
         out[n++] = MI_MOVE;
     if (ui->tab == TAB_LIBRARY)
@@ -827,6 +926,9 @@ static const char *menu_label(const Ui *ui, int k, char *buf, int size)
     switch (items[k]) {
     case MI_PIN:      return L(meta(ui_selected(ui))->pinned ? S_UNPIN : S_PIN);
     case MI_MOVE:     return L(S_F_MOVE);
+    case MI_TAB:
+        snprintf(buf, size, "%s: %s", L(S_F_MOVE), L(ui->tab == TAB_APPS ? S_TAB_GAMES : S_TAB_APPS));
+        return buf;
     case MI_INFO:     return L(S_INFO);
     case MI_SAVEDATA: return L(S_SAVEDATA);
     }
@@ -868,6 +970,36 @@ static void stop_arrange(Ui *ui)
         return;
     ui->moving = 0;
     meta_save(ui->list, META_ORDER);
+}
+
+static void move_primary_tab(Ui *ui)
+{
+    int index = ui_selected(ui);
+    if (!s_meta || (ui->tab != TAB_GAMES && ui->tab != TAB_APPS) || index < 0 ||
+        index >= ui->list->count || ui->list->items[index].type == ENTRY_UMD) {
+        sound_play(SND_ERROR);
+        return;
+    }
+    int target = ui->tab == TAB_APPS ? TAB_GAMES : TAB_APPS;
+    u8 old = s_meta[index].tab_override;
+    s_meta[index].tab_override = target == TAB_APPS ? 1 : 2;
+    if (!tab_meta_save(ui->list)) {
+        s_meta[index].tab_override = old;
+        sound_play(SND_ERROR);
+        return;
+    }
+
+    ui->menu_open = 0;
+    ui->cat[target] = 0; /* show the moved entry even if the destination had a category filter */
+    ui_relist(ui, 0, 0);
+    LoaderView *v = &ui->views[target];
+    for (int p = 0; p < v->count; p++) {
+        if (v->idx[p] == index) {
+            ui->sel[target] = p;
+            break;
+        }
+    }
+    switch_tab(ui, target);
 }
 
 /* ← →: byter plats med grannen i raden (bara bland fästa eller bland ofästa) */
@@ -917,6 +1049,9 @@ static void menu_choose(Ui *ui)
     case MI_SAVEDATA:
         ui->menu_open = 0;
         ui->want_savedata = 1; /* ui_update hands UI_SAVEDATA to main.c */
+        break;
+    case MI_TAB:
+        move_primary_tab(ui);
         break;
     case MI_MOVE:
         ui->menu_open = 0;
