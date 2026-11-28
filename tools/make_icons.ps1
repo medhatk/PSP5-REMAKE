@@ -320,6 +320,7 @@ function DownsampleAlpha($canvas) {
 $mediaImage = New-AlphaImageCanvas (Join-Path $project 'RESOURCE-ICONS\image-folder_12075459.png') 64
 $mediaMusic = New-AlphaImageCanvas (Join-Path $project 'RESOURCE-ICONS\music-folder_10178426.png') 64
 $mediaVideo = New-AlphaImageCanvas (Join-Path $project 'RESOURCE-ICONS\video-folder_12075453.png') 64
+$gameIcon = New-AlphaImageCanvas (Join-Path $project 'RESOURCE-ICONS\game_9534510.png') 64
 
 $icons = @(
     @('ICON_SEARCH', $search, 'ICON_N * ICON_N'),
@@ -343,7 +344,8 @@ $icons = @(
     @('ICON_PS_LOGO', $pslogo, 'ICON_N * ICON_N'),
     @('ICON_MEDIA_IMAGE', $mediaImage, 'ICON_MEDIA_N * ICON_MEDIA_N', 'alpha'),
     @('ICON_MEDIA_MUSIC', $mediaMusic, 'ICON_MEDIA_N * ICON_MEDIA_N', 'alpha'),
-    @('ICON_MEDIA_VIDEO', $mediaVideo, 'ICON_MEDIA_N * ICON_MEDIA_N', 'alpha')
+    @('ICON_MEDIA_VIDEO', $mediaVideo, 'ICON_MEDIA_N * ICON_MEDIA_N', 'alpha'),
+    @('ICON_LIBRARY_GAME', $gameIcon, 'ICON_MEDIA_N * ICON_MEDIA_N', 'alpha')
 )
 $btnIcons = @(
     @('ICON_SYM_CROSS', $symcross, 'ICON_SYM_N * ICON_SYM_N'),

@@ -3140,7 +3140,7 @@ void ui_draw_mask_icon(int id, float cx, float cy, u32 c)
 {
     static const unsigned char *const masks[UI_ICON_COUNT] = {
         ICON_CAT_PSP5, ICON_CAT_THEME, ICON_CAT_PERF, ICON_CAT_SYSTEM, ICON_CAT_PLUGINS, ICON_CAT_POWER,
-        ICON_CC_USB, ICON_CC_GEAR, ICON_MEDIA_IMAGE, ICON_MEDIA_MUSIC, ICON_MEDIA_VIDEO
+        ICON_CC_USB, ICON_CC_GEAR, ICON_MEDIA_IMAGE, ICON_MEDIA_MUSIC, ICON_MEDIA_VIDEO, ICON_LIBRARY_GAME
     };
     if (id < 0 || id >= UI_ICON_COUNT)
         return;
@@ -3148,11 +3148,13 @@ void ui_draw_mask_icon(int id, float cx, float cy, u32 c)
     draw_icon_n(masks[id], n, &s_mask_tex[id], cx, cy, c);
 }
 
-static void draw_media_mask_icon(int id, float cx, float cy, float size, u32 c)
+static void draw_large_mask_icon(int id, float cx, float cy, float size, u32 c)
 {
-    static const unsigned char *const masks[3] = { ICON_MEDIA_IMAGE, ICON_MEDIA_MUSIC, ICON_MEDIA_VIDEO };
+    static const unsigned char *const masks[4] = {
+        ICON_MEDIA_IMAGE, ICON_MEDIA_MUSIC, ICON_MEDIA_VIDEO, ICON_LIBRARY_GAME
+    };
     int slot = id - UI_ICON_MEDIA_IMAGE;
-    if (slot < 0 || slot >= 3)
+    if (slot < 0 || slot >= 4)
         return;
     Texture **tex = &s_mask_tex[id];
     if (!*tex && (*tex = tex_create(ICON_MEDIA_N, ICON_MEDIA_N, GU_PSM_8888))) {
@@ -3428,20 +3430,7 @@ static void draw_library_card_r(Ui *ui, float x, float y, float w, float h, floa
     float cx = x + w / 2, cy = y + h / 2;
     u32 ic = th->ink ? COLOR_ALPHA(th->ink->fg_hi, (int)((185 + 65 * focus) * alpha))
                      : RGBA(240, 242, 248, (int)((185 + 65 * focus) * alpha));
-    float sq = 6.2f * s, gap = 2.6f * s;
-    float gx0 = cx - (3 * sq + 2 * gap) / 2, gy0 = cy - 11.5f * s;
-    for (int row = 0; row < 2; row++) {
-        for (int col = 0; col < 3; col++) {
-            if (row == 1 && col == 1)
-                continue; /* plats för handkontrollen i mitten av nedersta raden */
-            gfx_round_rect(gx0 + col * (sq + gap), gy0 + row * (sq + gap), sq, sq, 1.5f * s, ic);
-        }
-    }
-    /* liten PS5-handkontroll nederst i mitten */
-    float py = cy + 6.5f * s;
-    gfx_round_rect(cx - 6.0f * s, py - 3.6f * s, 12.0f * s, 5.2f * s, 2.3f * s, ic);
-    gfx_round_rect(cx - 7.2f * s, py - 2.0f * s, 3.8f * s, 6.2f * s, 1.8f * s, ic);
-    gfx_round_rect(cx + 3.4f * s, py - 2.0f * s, 3.8f * s, 6.2f * s, 1.8f * s, ic);
+    draw_large_mask_icon(UI_ICON_LIBRARY_GAME, cx, cy, 54.0f * s, ic);
 
     if (focus > 0.01f)
         gfx_ring(x - 4, y - 4, w + 8, h + 8, r + 4,
@@ -3924,7 +3913,7 @@ static void draw_media_card(int kind, float x, float y, float w, float h, float 
     float cx = x + w / 2, cy = y + h / 2;
     u32 ic = COLOR_ALPHA(theme_toggle_on(th), (int)((185 + 65 * focus) * alpha));
     static const int media_icons[3] = { UI_ICON_MEDIA_MUSIC, UI_ICON_MEDIA_IMAGE, UI_ICON_MEDIA_VIDEO };
-    draw_media_mask_icon(media_icons[kind], cx, cy, 54.0f * s, ic);
+    draw_large_mask_icon(media_icons[kind], cx, cy, 54.0f * s, ic);
     if (focus > 0.01f)
         gfx_ring(x - 4, y - 4, w + 8, h + 8, r + 4,
                  COLOR_ALPHA(THEME_INK(th, sel_edge, RGBA(240, 240, 244, 255)), (int)(235 * focus * alpha)));
