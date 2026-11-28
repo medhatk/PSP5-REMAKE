@@ -43,7 +43,6 @@ void popup_choice_tinted(float x, float y, float w, float h, u32 color, float a)
     w = right - x;
     h = bottom - y;
     gfx_rect(x, y, w, h, fade(color, 0.07f * a));
-    gfx_frame(x, y, w, h, 1, fade(color, 0.90f * a));
 }
 
 void popup_ask(const char (*lines)[96], int nlines, float line_h, const char *sub, const char *const *labels,

@@ -1814,7 +1814,6 @@ static void draw_list(const Theme *t, float a, float slide)
         if (sel) {
             gfx_rect(LIST_X, y, LIST_W, ROW_H,
                      t->ink ? COLOR_ALPHA(t->ink->sel_fill, (int)(255 * a)) : RGBA(255, 255, 255, (int)(16 * a)));
-            gfx_frame(LIST_X, y, LIST_W, ROW_H, 1.3f, fade(THEME_INK(t, sel_edge, RGBA(232, 232, 236, 230)), a));
         } else if (i < s_count - 1 && i + 1 != s_sel) {
             u32 sep = t->ink ? COLOR_ALPHA(t->ink->border, (int)(170 * a)) : RGBA(255, 255, 255, (int)(22 * a));
             gfx_rect(LIST_X + 4, y + ROW_H - 0.5f, LIST_W - 8, 1, sep);

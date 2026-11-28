@@ -3441,12 +3441,7 @@ static void draw_card(Ui *ui, int list_index, float x, float y, float w, float h
         gfx_rect(bx - 0.6f * s, by - 0.5f * s, 1.2f * s, 4.2f * s, RGBA(240, 240, 244, (int)(255 * alpha)));
     }
 
-    /* valt kort: tunn ljus ram med ett litet glapp */
-    if (focus > 0.01f) {
-        u32 ring = ink_over_art(th, COLOR_ALPHA(th->ink ? th->ink->sel_edge : LIGHT, (int)(240 * focus * alpha)),
-                                RGBA(240, 240, 244, (int)(235 * focus * alpha)), art_a);
-        gfx_ring(x - 4, y - 4, w + 8, h + 8, r + 4, ring);
-    }
+    /* Selection stays visible through the larger card, brightness, and soft shadow. */
 }
 
 /* PS5 Game Library-kortet: 3×2-rutnät + liten handkontroll med valfri hörnradie. */
@@ -3466,9 +3461,6 @@ static void draw_library_card_r(Ui *ui, float x, float y, float w, float h, floa
                      : RGBA(240, 242, 248, (int)((185 + 65 * focus) * alpha));
     draw_large_mask_icon(UI_ICON_LIBRARY_GAME, cx, cy, 54.0f * s, ic);
 
-    if (focus > 0.01f)
-        gfx_ring(x - 4, y - 4, w + 8, h + 8, r + 4,
-                 COLOR_ALPHA(THEME_INK(th, sel_edge, RGBA(240, 240, 244, 255)), (int)(235 * focus * alpha)));
 }
 
 static void draw_library_card(Ui *ui, float x, float y, float w, float h, float focus, float alpha)
@@ -3674,11 +3666,6 @@ static void draw_games_card(Ui *ui, int list_index, int is_library, float x, flo
                   with_alpha(THEME_INK(th, text_inverse, TEXT_MAIN), la), ALIGN_CENTER, L(S_TAB_LIBRARY));
     }
 
-    if (f > 0.01f && ring_alpha > 0.01f) {
-        u32 ring = ink_over_art(th, COLOR_ALPHA(th->ink ? th->ink->sel_edge : LIGHT, (int)(242.0f * f * ring_alpha)),
-                                RGBA(255, 255, 255, (int)(242.0f * f * ring_alpha)), art_a);
-        gfx_ring(x - 3.0f, y - 3.0f, w + 6.0f, h + 6.0f, r + 3.0f, ring);
-    }
 }
 
 static void draw_games_redesign(Ui *ui)
@@ -3948,9 +3935,6 @@ static void draw_media_card(int kind, float x, float y, float w, float h, float 
     u32 ic = COLOR_ALPHA(theme_toggle_on(th), (int)((185 + 65 * focus) * alpha));
     static const int media_icons[3] = { UI_ICON_MEDIA_MUSIC, UI_ICON_MEDIA_IMAGE, UI_ICON_MEDIA_VIDEO };
     draw_large_mask_icon(media_icons[kind], cx, cy, 54.0f * s, ic);
-    if (focus > 0.01f)
-        gfx_ring(x - 4, y - 4, w + 8, h + 8, r + 4,
-                 COLOR_ALPHA(THEME_INK(th, sel_edge, RGBA(240, 240, 244, 255)), (int)(235 * focus * alpha)));
 }
 
 static void draw_media_row(Ui *ui)
@@ -4926,14 +4910,10 @@ static void draw_search(Ui *ui)
     /* sökfältet högst upp */
     float sx = MARGIN, sy = 42 + slide, sw = SCREEN_W - 2 * MARGIN, sh = 24;
     if (th->ink) {
-        u32 edge = ui->search_focus == 0 ? th->ink->sel_edge : th->ink->border;
         u32 fill = ui->search_focus == 0 ? th->ink->sel_fill : th->ink->panel;
-        gfx_round_rect(sx, sy, sw, sh, 12, COLOR_ALPHA(edge, (int)(245 * a)));
-        gfx_round_rect(sx + 1, sy + 1, sw - 2, sh - 2, 11, COLOR_ALPHA(fill, (int)(245 * a)));
+        gfx_round_rect(sx, sy, sw, sh, 12, COLOR_ALPHA(fill, (int)(245 * a)));
     } else {
         gfx_round_rect(sx, sy, sw, sh, 12, RGBA(255, 255, 255, (int)((ui->search_focus == 0 ? 28 : 18) * a)));
-        if (ui->search_focus == 0)
-            gfx_ring(sx, sy, sw, sh, 12, RGBA(255, 255, 255, (int)(130 * a)));
     }
     draw_search_icon(sx + 14, sy + 12, with_alpha(THEME_INK(th, text, TEXT_MAIN), a));
 
@@ -4963,8 +4943,7 @@ static void draw_search(Ui *ui)
                 gfx_round_rect(kx, ky, kw, kh, 4.5f, COLOR_ALPHA(th->ink->panel_deep, (int)(245 * a)));
                 tc = with_alpha(th->ink->text, a);
             } else {
-                gfx_round_rect(kx, ky, kw, kh, 4.5f, COLOR_ALPHA(th->ink->border, (int)(225 * a)));
-                gfx_round_rect(kx + 1, ky + 1, kw - 2, kh - 2, 3.8f, COLOR_ALPHA(th->ink->panel, (int)(242 * a)));
+                gfx_round_rect(kx, ky, kw, kh, 4.5f, COLOR_ALPHA(th->ink->panel_alt, (int)(210 * a)));
                 tc = with_alpha(th->ink->text, a);
             }
         } else {
@@ -5302,7 +5281,6 @@ static void draw_qs(Ui *ui)
     } else {
         u32 sel_bg = g_theme == 0 ? RGBA(30, 44, 66, (int)(185 * e)) : RGBA(255, 255, 255, (int)(30 * e));
         gfx_round_rect(cx, hy, cw, hh, 8.0f, sel_bg);
-        gfx_ring(cx, hy, cw, hh, 8.0f, RGBA(236, 240, 246, (int)(245 * e)));
     }
 
     float sx = cx + 10.0f, sw = cw - 20.0f;
@@ -5442,18 +5420,15 @@ static void draw_launch_confirm(Ui *ui)
     const float w = 360.0f, h = 200.0f;
     const float x = (SCREEN_W - w) * 0.5f, y = (SCREEN_H - h) * 0.5f;
     const float cx = SCREEN_W * 0.5f;
-    u32 panel = th->ink ? COLOR_ALPHA(th->ink->panel, 250) : RGBA(20, 25, 35, 248);
-    u32 shell = th->ink ? COLOR_ALPHA(th->ink->border, 110) : RGBA(238, 240, 248, 70);
-    u32 edge = th->ink ? COLOR_ALPHA(th->ink->border_hi, 200) : RGBA(238, 240, 248, 135);
+    u32 panel = th->ink ? COLOR_ALPHA(th->ink->panel, 226) : RGBA(20, 25, 35, 226);
     u32 main_text = THEME_INK(th, text, TEXT_MAIN);
     u32 sub_text = THEME_INK(th, text_dim, TEXT_DIM);
     u32 accent = theme_toggle_on(th);
 
     popup_dim(1.0f);
     gfx_glow(x, y + 3.0f, w, h, 14.0f, RGBA(0, 0, 0, 130));
-    gfx_round_rect(x, y, w, h, 22.0f, shell);
-    gfx_ring(x, y, w, h, 22.0f, edge);
-    gfx_round_rect(x + 5.0f, y + 5.0f, w - 10.0f, h - 10.0f, 18.0f, panel);
+    gfx_glow(x + 16.0f, y + 8.0f, w - 32.0f, h - 16.0f, 18.0f, COLOR_ALPHA(accent, 32));
+    gfx_round_rect(x, y, w, h, 22.0f, panel);
 
     float badge_y = y + 39.0f;
     gfx_circle(cx, badge_y, 24.0f, COLOR_ALPHA(accent, 34));
@@ -5476,12 +5451,9 @@ static void draw_launch_confirm(Ui *ui)
     const float by = y + 143.0f;
     for (int i = 0; i < 2; i++) {
         int selected = i == ui->launch_confirm_sel;
-        u32 fill = selected ? selected_fill[i] : (th->ink ? COLOR_ALPHA(th->ink->panel_alt, 238)
-                                                                : RGBA(255, 255, 255, 14));
-        u32 border = selected ? selected_fill[i] : edge;
+        u32 fill = selected ? selected_fill[i] : COLOR_ALPHA(semantic[i], 28);
         u32 label = selected ? RGBA(255, 255, 255, 255) : semantic[i];
         gfx_round_rect(bx[i], by, bw, bh, 10.0f, fill);
-        gfx_ring(bx[i], by, bw, bh, 10.0f, border);
         text_draw(bx[i] + bw * 0.5f, by + 24.5f, 0.58f, 1, label, ALIGN_CENTER, labels[i]);
     }
 }
@@ -5767,15 +5739,13 @@ void ui_draw_standby(Ui *ui)
     if (has_music) {
         const float pw = music_card_w, ph = music_card_h;
         const float px = music_card_x, py = music_card_y;
-        u32 border = th->ink      ? COLOR_ALPHA(th->ink->border, 235)
-                   : g_theme == 0 ? RGBA(44, 55, 74, 210)
-                                  : with_alpha(th->accent, 0.35f);
-        u32 panel_bg = th->ink      ? COLOR_ALPHA(th->ink->panel, 242)
+        u32 panel_bg = th->ink      ? COLOR_ALPHA(th->ink->panel, 226)
                      : g_theme == 0 ? RGBA(18, 24, 34, 238)
                                     : with_alpha(th->card, 0.90f);
         gfx_glow(px, py + 2.0f, pw, ph, 8.0f, RGBA(0, 0, 0, 120));
-        gfx_round_rect(px, py, pw, ph, 10.0f, border);
-        gfx_round_rect(px + 1.0f, py + 1.0f, pw - 2.0f, ph - 2.0f, 9.2f, panel_bg);
+        gfx_glow(px + 8.0f, py + 6.0f, pw - 16.0f, ph - 12.0f, 14.0f,
+                 COLOR_ALPHA(theme_toggle_on(th), 24));
+        gfx_round_rect(px, py, pw, ph, 10.0f, panel_bg);
 
         /* [medhatk] Larger album cover thumbnail with note-icon fallback */
         float as = 92.0f, ax = px + (pw - as) * 0.5f, ay = py + 9.0f;
@@ -5865,8 +5835,6 @@ void ui_draw_standby(Ui *ui)
         float pan_y = 236.0f - pan_h + (1.0f - pa) * 10.0f;
         gfx_glow(pan_x, pan_y, pan_w, pan_h, 10.0f, RGBA(0, 0, 0, (int)(150 * pa)));
         gfx_round_rect(pan_x, pan_y, pan_w, pan_h, 14.0f, with_alpha(card_top, 0.97f * pa));
-        gfx_ring(pan_x, pan_y, pan_w, pan_h, 14.0f,
-                 th->ink ? COLOR_ALPHA(th->ink->border, (int)(90 * pa)) : RGBA(255, 255, 255, (int)(26 * pa)));
 
         float cx0 = pan_x + pan_w * 0.5f - 28.0f;
         float cx1 = pan_x + pan_w * 0.5f + 28.0f;

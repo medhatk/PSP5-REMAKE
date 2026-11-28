@@ -238,9 +238,7 @@ void theme_sel_box(const Theme *t, float x, float y, float w, float h, float r, 
     int a = (legacy_fill >> 24) & 0xFF;
     if (a <= 0)
         return;
-    float ir = r > 1.5f ? r - 0.8f : r;
-    gfx_round_rect(x, y, w, h, r, COLOR_ALPHA(t->ink->sel_edge, a));
-    gfx_round_rect(x + 1.0f, y + 1.0f, w - 2.0f, h - 2.0f, ir, COLOR_ALPHA(t->ink->sel_fill, a));
+    gfx_round_rect(x, y, w, h, r, COLOR_ALPHA(t->ink->sel_fill, a));
 }
 
 /* --- mönster --- */
@@ -439,7 +437,6 @@ void theme_swatch(const Theme *t, float x, float y, float w, float h, float a)
         gfx_rect(x + 3, y + h - 4, w - 22, 2, alpha(t->ink->toggle_on, a));
         for (int i = 0; i < 4; i++)
             gfx_rect(x + w - 17.5f + i * 4.0f, y + h - 4, 2.5f, 2, alpha(t->ink->sym[order[i]], a));
-        gfx_frame(x, y, w, h, 1, alpha(COLOR_ALPHA(t->ink->dark ? t->ink->border_hi : t->ink->shadow, 220), a));
         return;
     }
     gfx_rect(x + 3, y + h - 4, w - 6, 2, alpha(t->accent, a));
@@ -448,5 +445,4 @@ void theme_swatch(const Theme *t, float x, float y, float w, float h, float a)
         u32 c[3] = { alpha(RGBA(255, 255, 255, 60), a), alpha(RGBA(255, 255, 255, 170), a), alpha(RGBA(255, 255, 255, 60), a) };
         gfx_stroke(l, c, 3, 1.1f);
     }
-    gfx_frame(x, y, w, h, 1, alpha(RGBA(255, 255, 255, 70), a)); /* syns även på mörka teman */
 }

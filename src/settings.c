@@ -1110,10 +1110,6 @@ void settings_draw(void)
     u32 card_bg = shown->ink ? COLOR_ALPHA(shown->ink->panel, (int)(242 * a))
                 : def_theme  ? RGBA(16, 22, 32, (int)(232 * a))
                              : RGBA(14, 18, 26, (int)(208 * a));
-    u32 card_border = shown->ink ? COLOR_ALPHA(shown->ink->border, (int)(235 * a))
-                    : def_theme  ? RGBA(56, 72, 98, (int)(195 * a))
-                                 : COLOR_ALPHA(shown->accent, (int)(135 * a));
-
     gfx_begin(THEME_INK(shown, panel_alt, RGBA(9, 13, 19, 255)));
     draw_background(shown);
     ui_draw_top_bar_for(0, 1, a, S.time, shown, 0.0f);
@@ -1123,7 +1119,6 @@ void settings_draw(void)
     if (home) {
         const float x = 56.0f, y0 = 68.0f, w = 368.0f, h = 178.0f;
         gfx_round_rect(x, y0, w, h, 11.0f, card_bg);
-        gfx_ring(x, y0, w, h, 11.0f, card_border);
         gfx_clip(x + 2.0f, y0 + 2.0f, w - 4.0f, h - 4.0f);
         for (int i = 0; i < CAT_COUNT; i++) {
             float y = y0 + 6.0f + i * 24.0f;
@@ -1149,7 +1144,6 @@ void settings_draw(void)
         const float panel_x = DETAIL_X, panel_w = DETAIL_W;
         const float row_x = panel_x + 12.0f, row_w = panel_w - 24.0f;
         gfx_round_rect(panel_x, PANEL_Y, panel_w, PANEL_H, 10.0f, card_bg);
-        gfx_ring(panel_x, PANEL_Y, panel_w, PANEL_H, 10.0f, card_border);
 
         gfx_clip(panel_x + 2.0f, LIST_TOP - 2.0f, panel_w - 4.0f, LIST_BOTTOM - LIST_TOP + 4.0f);
         float top = LIST_TOP - cur_scroll;
@@ -1161,8 +1155,6 @@ void settings_draw(void)
             if (ba > 0.02f) {
                 gfx_round_rect(row_x, top, row_w, bh, 7.0f,
                                shown->ink ? COLOR_ALPHA(shown->ink->panel_alt, (int)(225 * ba)) : RGBA(24, 34, 48, (int)(200 * ba)));
-                gfx_ring(row_x, top, row_w, bh, 7.0f,
-                         shown->ink ? COLOR_ALPHA(shown->ink->border, (int)(200 * ba)) : RGBA(70, 92, 124, (int)(125 * ba)));
                 draw_info_icon(row_x + 15.0f, top + bh * 0.5f,
                                shown->ink ? COLOR_ALPHA(shown->ink->fg_hi, (int)(235 * ba)) : RGBA(168, 182, 204, (int)(235 * ba)));
                 float text_top = top + (bh - n * desc_line_h()) * 0.5f + 9.0f;
@@ -1185,7 +1177,6 @@ void settings_draw(void)
                     theme_sel_box(shown, row_x, y, row_w, ROW_H, 7.0f, fade(LIGHT, ra));
                 } else {
                     gfx_round_rect(row_x, y, row_w, ROW_H, 7.0f, RGBA(30, 44, 66, (int)(175 * ra)));
-                    gfx_ring(row_x, y, row_w, ROW_H, 7.0f, fade(RGBA(236, 240, 246, 245), ra));
                 }
             } else if (i < c->count - 1 && i + 1 != cur_sel) {
                 u32 sep = shown->ink ? COLOR_ALPHA(shown->ink->border, (int)(160 * ra)) : RGBA(44, 56, 74, (int)(190 * ra));
