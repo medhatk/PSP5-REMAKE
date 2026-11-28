@@ -32,13 +32,18 @@ static float px_edge(float v)
 
 void popup_choice(float x, float y, float w, float h, float a)
 {
+    popup_choice_tinted(x, y, w, h, RGBA(232, 232, 236, 255), a);
+}
+
+void popup_choice_tinted(float x, float y, float w, float h, u32 color, float a)
+{
     float right = px_edge(x + w), bottom = px_edge(y + h);
     x = px_edge(x);
     y = px_edge(y);
     w = right - x;
     h = bottom - y;
-    gfx_rect(x, y, w, h, RGBA(255, 255, 255, (int)(16 * a)));
-    gfx_frame(x, y, w, h, 1, fade(RGBA(232, 232, 236, 230), a));
+    gfx_rect(x, y, w, h, fade(color, 0.07f * a));
+    gfx_frame(x, y, w, h, 1, fade(color, 0.90f * a));
 }
 
 void popup_ask(const char (*lines)[96], int nlines, float line_h, const char *sub, const char *const *labels,
@@ -60,7 +65,7 @@ void popup_ask(const char (*lines)[96], int nlines, float line_h, const char *su
         float ry = y + pad + text_h + k * POPUP_ITEM;
         u32 col = colors[k];
         if (k == sel)
-            popup_choice(x + POPUP_EDGE, ry, w - 2 * POPUP_EDGE, POPUP_ITEM, a);
+            popup_choice_tinted(x + POPUP_EDGE, ry, w - 2 * POPUP_EDGE, POPUP_ITEM, col, a);
         else
             col = fade(col, 0.8f);
         text_draw(x + 16, ry + 18, text_fit(0.62f, 0.45f, 0, w - 32, labels[k]), 0, fade(col, a), ALIGN_LEFT, labels[k]);

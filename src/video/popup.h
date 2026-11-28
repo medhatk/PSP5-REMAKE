@@ -13,6 +13,7 @@
 #define POPUP_TEXT      RGBA(242, 242, 246, 255) /* text in a popup */
 #define POPUP_TEXT_DIM  RGBA(165, 168, 178, 255) /* secondary text: the size under a question, the name in a progress panel */
 #define POPUP_DANGER    RGBA(255, 128, 118, 255) /* Delete */
+#define POPUP_SUCCESS   RGBA(88, 220, 142, 255) /* confirm / play */
 #define POPUP_EDGE  5.0f  /* panel edge to the frame of a choice, on all four sides */
 #define POPUP_ITEM  28.0f /* height of a choice */
 #define POPUP_ASK_W 250.0f /* width of a question */
@@ -25,6 +26,7 @@ void popup_panel(float x, float y, float w, float h, u32 color, float a);
  * (the way the hardware draws the edge of a rectangle): a frame on fractions of a pixel gets sides of different
  * thickness, 1 px on one and 2 px on another, and the frame must look the same on every side. */
 void popup_choice(float x, float y, float w, float h, float a);
+void popup_choice_tinted(float x, float y, float w, float h, u32 color, float a);
 /* Where a label looks centred: its baseline is about 6.45 x its size below the middle of the frame around it (as in a
  * choice of the popups: the baseline 18 px below the top of a 28 px choice, text size 0.62). */
 static inline float popup_label_mid(float baseline, float size)

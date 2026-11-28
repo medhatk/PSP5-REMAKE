@@ -2137,14 +2137,10 @@ static void update_search(Ui *ui, const UiInput *in, float dt)
                 ui->search_target = 0;
             } else if (n > 0) {
                 if (ui->can_launch) {
-                    int idx = matches[ui->search_sel];
-                    ui->search_launch_idx = idx;
-                    ui->launch = 0;
-                    if (s_meta) {
-                        meta(idx)->played = ++s_played_max;
-                        meta_save(ui->list, META_PLAYED);
-                    }
-                    sound_play(SND_LAUNCH);
+                    ui->search_launch_idx = matches[ui->search_sel];
+                    ui->launch_confirm = 1;
+                    ui->launch_confirm_sel = 1; /* default to Cancel */
+                    sound_play(SND_OPEN);
                 } else {
                     ui_toast(ui, L(S_NO_ARK));
                     sound_play(SND_ERROR);
@@ -2538,6 +2534,19 @@ static int update_cc(Ui *ui, const UiInput *in, float dt)
     return UI_NONE;
 }
 
+static void launch_selected_game(Ui *ui)
+{
+    int idx = ui_selected(ui);
+    if (idx < 0)
+        return;
+    ui->launch = 0;
+    if (s_meta) {
+        meta(idx)->played = ++s_played_max;
+        meta_save(ui->list, META_PLAYED);
+    }
+    sound_play(SND_LAUNCH);
+}
+
 int ui_update(Ui *ui, const UiInput *in, float dt)
 {
     ui->time += dt;
@@ -2550,6 +2559,31 @@ int ui_update(Ui *ui, const UiInput *in, float dt)
         ui->toast_time -= dt;
     if (ui->video_player)
         return UI_NONE; /* playback controls are consumed inside the active GU frame */
+    if (ui->launch_confirm) {
+        int move = step_input(ui, in, dt, 1);
+        if (move) {
+            ui->launch_confirm_sel = (ui->launch_confirm_sel + (move > 0 ? 1 : -1) + 2) % 2;
+            sound_play(SND_MOVE);
+        }
+        u32 confirm = ui->confirm_circle ? PSP_CTRL_CIRCLE : PSP_CTRL_CROSS;
+        u32 cancel = ui->confirm_circle ? PSP_CTRL_CROSS : PSP_CTRL_CIRCLE;
+        if (in->pressed & cancel) {
+            ui->launch_confirm = 0;
+            if (ui->tab == TAB_SEARCH)
+                ui->search_launch_idx = -1;
+            sound_play(SND_BACK);
+        } else if (in->pressed & (confirm | PSP_CTRL_START)) {
+            ui->launch_confirm = 0;
+            if (ui->launch_confirm_sel == 0) {
+                launch_selected_game(ui);
+            } else {
+                if (ui->tab == TAB_SEARCH)
+                    ui->search_launch_idx = -1;
+                sound_play(SND_BACK);
+            }
+        }
+        return UI_NONE; /* the confirmation dialog consumes every other control */
+    }
     if (ui->umd_video_confirm) {
         int move = step_input(ui, in, dt, 1);
         if (move) {
@@ -2762,12 +2796,9 @@ int ui_update(Ui *ui, const UiInput *in, float dt)
             switch_tab(ui, TAB_LIBRARY);
         } else if (ui_selected(ui) >= 0) {
             if (ui->can_launch) {
-                ui->launch = 0;
-                if (s_meta) { /* Senast spelat */
-                    meta(ui_selected(ui))->played = ++s_played_max;
-                    meta_save(ui->list, META_PLAYED);
-                }
-                sound_play(SND_LAUNCH);
+                ui->launch_confirm = 1;
+                ui->launch_confirm_sel = 1; /* default to Cancel */
+                sound_play(SND_OPEN);
             } else {
                 ui_toast(ui, L(S_NO_ARK));
                 sound_play(SND_ERROR);
@@ -5476,6 +5507,14 @@ void ui_draw(Ui *ui)
         popup_dim(1.0f);
         popup_ask((const char (*)[96])lines, n, 15.0f, NULL, labels, colors, 2,
                   ui->umd_video_confirm_sel, 1.0f);
+    } else if (ui->launch_confirm) {
+        char lines[2][96] = {{0}};
+        int n = text_wrap(L(S_LAUNCH_CONFIRM), 0.58f, 226.0f, lines, 2);
+        const char *labels[2] = { L(S_PLAY), L(S_UMD_VIDEO_CANCEL) };
+        const u32 colors[2] = { POPUP_SUCCESS, POPUP_DANGER };
+        popup_dim(1.0f);
+        popup_ask((const char (*)[96])lines, n, 15.0f, NULL, labels, colors, 2,
+                  ui->launch_confirm_sel, 1.0f);
     }
     osd_draw();
 
