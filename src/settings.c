@@ -22,16 +22,11 @@
 
 #define TITLE_X     16.0f
 #define TITLE_Y     50.0f
-#define LEFT_X      16.0f
-#define LEFT_W      142.0f
-#define CAT_STEP    28.0f
-#define CAT_H       25.0f
-#define PANEL_X     168.0f
+#define CAT_H       22.0f
 #define PANEL_Y     56.0f
-#define PANEL_W     296.0f
 #define PANEL_H     182.0f
-#define RIGHT_X     180.0f
-#define RIGHT_W     272.0f
+#define DETAIL_X    32.0f
+#define DETAIL_W    416.0f
 #define ROW_H       25.0f
 #define LIST_TOP    64.0f
 #define LIST_BOTTOM 230.0f
@@ -67,11 +62,11 @@ typedef struct {
     int count;
 } Category;
 
-enum { CAT_PSP5, CAT_THEME, CAT_PERF, CAT_SYSTEM, CAT_PLUGINS, CAT_POWER, CAT_COUNT };
-enum { SUB_NONE, SUB_DATETIME, SUB_INFO, SUB_STORAGE, SUB_COUNT };
+enum { CAT_PSP5, CAT_THEME, CAT_PERF, CAT_SYSTEM, CAT_PLUGINS, CAT_POWER, CAT_ABOUT, CAT_COUNT };
+enum { SUB_NONE, SUB_DATETIME, SUB_STORAGE, SUB_COUNT };
 
 static Category s_cats[CAT_COUNT];
-static Category s_sub[SUB_COUNT - 1]; /* SUB_DATETIME, SUB_INFO, SUB_STORAGE */
+static Category s_sub[SUB_COUNT - 1]; /* SUB_DATETIME, SUB_STORAGE */
 static unsigned char s_plugin_on[MAX_PLUGINS];
 /* Radbrytningen mäter texten många gånger – gör den bara när texten byts, inte varje bildruta */
 static const char *s_wrapped; /* texten som s_desc håller, NULL = inget */
@@ -80,7 +75,7 @@ static int s_wrapped_n;
 static struct {
     int cat, item[CAT_COUNT];
     int subpage, sub_item[SUB_COUNT - 1];
-    int focus;          /* 0 = kategorier, 1 = alternativ */
+    int focus;          /* 0 = category home, 1 = selected category */
     float scroll, sub_scroll, open, time;
     int confirm_item;   /* -1 = ingen */
     float confirm_time;
@@ -531,7 +526,6 @@ static void build(int rebuild)
     c->items[c->count - 1].immediate = 1;
     action(c, L(S_USB_MODE), SA_USB, 0);
     subpage(c, L(S_DATETIME), SUB_DATETIME, NULL);
-    subpage(c, L(S_CAT_INFO), SUB_INFO, model_name());
     /* Reading device free space can block on a missing or busy memory stick.
      * Query it only when the Storage subpage is opened. */
     subpage(c, L(S_STORAGE), SUB_STORAGE, NULL);
@@ -593,6 +587,9 @@ static void build(int rebuild)
     action(c, L(S_SHUTDOWN), SA_SHUTDOWN, 1);
     action(c, L(S_RECOVERY), SA_RECOVERY, 1);
 
+    c = &s_cats[CAT_ABOUT];
+    c->name = "About PSP";
+
     memset(s_sub, 0, sizeof(s_sub));
     c = &s_sub[SUB_DATETIME - 1];
     c->name = L(S_DATETIME);
@@ -603,9 +600,6 @@ static void build(int rebuild)
     c->items[c->count - 1].own = 1;
     choice(c, L(S_DT_TIME_FORMAT), &g_dt_time, OPT_TIMEFMT, N(OPT_TIMEFMT));
     c->items[c->count - 1].own = 1;
-
-    c = &s_sub[SUB_INFO - 1];
-    c->name = L(S_CAT_INFO);
 
     c = &s_sub[SUB_STORAGE - 1];
     c->name = L(S_STORAGE);
@@ -702,7 +696,7 @@ static int *active_sel(void)
 }
 
 /* Övre kanten för rad i i den högra listan (innan scroll). */
-static float row_y(const Category *c, int i);
+static float row_y(const Category *c, int i, float width);
 
 static float s_info_refresh;
 
@@ -716,15 +710,20 @@ int settings_update(const UiInput *in, float dt)
         S.confirm_item = -1;
     if (S.save_timer > 0 && (S.save_timer -= dt) <= 0)
         flush_dirty();
-    if ((S.subpage == SUB_INFO || S.subpage == SUB_STORAGE) && (s_info_refresh += dt) >= 2.0f) {
+    if ((S.subpage == SUB_STORAGE || (!S.subpage && S.focus && S.cat == CAT_ABOUT)) &&
+        (s_info_refresh += dt) >= 2.0f) {
         s_info_refresh = 0;
-        Category *sc = &s_sub[S.subpage - 1];
-        if (S.subpage == SUB_INFO)
-            fill_about(sc);
-        else
+        if (S.subpage == SUB_STORAGE) {
+            Category *sc = &s_sub[SUB_STORAGE - 1];
             fill_storage(sc);
-        if (S.sub_item[S.subpage - 1] >= sc->count)
-            S.sub_item[S.subpage - 1] = sc->count > 0 ? sc->count - 1 : 0;
+            if (S.sub_item[SUB_STORAGE - 1] >= sc->count)
+                S.sub_item[SUB_STORAGE - 1] = sc->count > 0 ? sc->count - 1 : 0;
+        } else {
+            Category *about = &s_cats[CAT_ABOUT];
+            fill_about(about);
+            if (S.item[CAT_ABOUT] >= about->count)
+                S.item[CAT_ABOUT] = about->count > 0 ? about->count - 1 : 0;
+        }
     }
 
     Category *c = active_cat();
@@ -742,7 +741,11 @@ int settings_update(const UiInput *in, float dt)
             S.cat = cat;
             S.confirm_item = -1;
         }
-        if ((p & (ok_btn | PSP_CTRL_RIGHT)) && c->count) {
+        if ((p & (ok_btn | PSP_CTRL_RIGHT)) && (c->count || S.cat == CAT_ABOUT)) {
+            if (S.cat == CAT_ABOUT) {
+                fill_about(&s_cats[CAT_ABOUT]);
+                s_info_refresh = 0;
+            }
             S.focus = 1;
             sound_play(SND_SELECT);
         }
@@ -790,10 +793,7 @@ int settings_update(const UiInput *in, float dt)
             mark_dirty(it);
             sound_play(*it->value ? SND_TOGGLE : SND_TOGGLE_OFF);
         } else if ((p & ok_btn) && it->type == IT_SUBPAGE) {
-            if (it->action == SUB_INFO) {
-                s_info_refresh = 0;
-                fill_about(&s_sub[SUB_INFO - 1]);
-            } else if (it->action == SUB_STORAGE) {
+            if (it->action == SUB_STORAGE) {
                 s_info_refresh = 0;
                 fill_storage(&s_sub[SUB_STORAGE - 1]);
             }
@@ -849,7 +849,7 @@ int settings_update(const UiInput *in, float dt)
     /* håll vald rad synlig */
     float target = 0;
     if (S.focus == 1 && c->count) {
-        float y = row_y(c, *sel);
+        float y = row_y(c, *sel, DETAIL_W - 24.0f);
         float visible = LIST_BOTTOM - LIST_TOP - ROW_H;
         if (y > visible)
             target = y - visible;
@@ -876,9 +876,10 @@ static int utf8_len(const char *p)
 
 /* Radbryter beskrivningen till högerspaltens bredd. Bryter vid mellanslag, och
  * mellan enskilda tecken när ett "ord" inte får plats (japanska har inga mellanslag). */
-static int wrap_desc_now(const char *text)
+static float s_wrapped_w;
+
+static int wrap_desc_now(const char *text, float max_w)
 {
-    const float max_w = RIGHT_W - 38.0f;
     int lines = 0;
     char line[sizeof(s_desc[0])] = "";
     const char *p = text;
@@ -920,11 +921,12 @@ static int wrap_desc_now(const char *text)
     return lines;
 }
 
-static int wrap_desc(const char *text)
+static int wrap_desc(const char *text, float width)
 {
-    if (text != s_wrapped) {
-        s_wrapped_n = wrap_desc_now(text);
+    if (text != s_wrapped || width != s_wrapped_w) {
+        s_wrapped_n = wrap_desc_now(text, width - 38.0f);
         s_wrapped = text;
+        s_wrapped_w = width;
     }
     return s_wrapped_n;
 }
@@ -934,19 +936,19 @@ static float desc_line_h(void)
     return lang_needs_cjk() ? 14.0f : 12.0f;
 }
 
-static float desc_box_h(const Category *c)
+static float desc_box_h(const Category *c, float width)
 {
-    return c->desc ? fmaxf(32.0f, wrap_desc(c->desc) * desc_line_h() + 10.0f) : 0.0f;
+    return c->desc ? fmaxf(32.0f, wrap_desc(c->desc, width) * desc_line_h() + 10.0f) : 0.0f;
 }
 
-static float desc_height(const Category *c)
+static float desc_height(const Category *c, float width)
 {
-    return c->desc ? desc_box_h(c) + 6.0f : 0.0f;
+    return c->desc ? desc_box_h(c, width) + 6.0f : 0.0f;
 }
 
-static float row_y(const Category *c, int i)
+static float row_y(const Category *c, int i, float width)
 {
-    return desc_height(c) + i * ROW_H;
+    return desc_height(c, width) + i * ROW_H;
 }
 
 /* Temat som visas: det markerade i temalistan (förhandsvisning), annars det valda */
@@ -1004,9 +1006,10 @@ static void draw_hints(const Theme *t, float a)
     text_draw(x, y + 4.5f, 0.56f, 0, label_col, ALIGN_LEFT, back);
 }
 
-static void draw_item(const Item *it, int index, float y, int selected, const Theme *shown, float a)
+static void draw_item(const Item *it, int index, float y, int selected, const Theme *shown, float a,
+                      float x, float width)
 {
-    float right = RIGHT_X + RIGHT_W - 10.0f;
+    float right = x + width - 10.0f;
     char value[64] = "";
     u32 on_col = shown == theme_get(0) ? RGBA(37, 99, 210, 255) : theme_toggle_on(shown);
     switch (it->type) {
@@ -1034,15 +1037,15 @@ static void draw_item(const Item *it, int index, float y, int selected, const Th
             snprintf(value, sizeof(value), "%s", it->info);
         break;
     case IT_STORAGE_BAR: {
-        float bar_x = RIGHT_X + 10.0f;
-        float bar_w = RIGHT_W - 20.0f;
+        float bar_x = x + 10.0f;
+        float bar_w = width - 20.0f;
         float bar_y = y + 16.5f;
         float bar_h = 4.5f;
         u32 lcol = selected ? THEME_INK(shown, sel_ink, TEXT_MAIN)
                             : THEME_INK(shown, text, RGBA(226, 232, 240, 240));
         u32 vcol = selected ? THEME_INK(shown, sel_ink, RGBA(240, 244, 252, 255))
                             : THEME_INK(shown, text_dim, RGBA(168, 180, 198, 235));
-        float vs = text_fit(0.54f, 0.44f, 0, RIGHT_W * 0.35f, it->info);
+        float vs = text_fit(0.54f, 0.44f, 0, width * 0.35f, it->info);
         float vw = it->info[0] ? text_width(vs, 0, it->info) + 8.0f : 0.0f;
         float ls = text_fit(0.56f, 0.44f, 1, bar_w - vw, it->label);
         text_draw(bar_x, y + 12.0f, ls, 1, fade(lcol, a), ALIGN_LEFT, it->label);
@@ -1079,7 +1082,7 @@ static void draw_item(const Item *it, int index, float y, int selected, const Th
     }
     float value_w = 0;
     if (value[0]) {
-        float vs = text_fit(0.56f, 0.44f, 0, RIGHT_W * 0.55f, value);
+        float vs = text_fit(0.56f, 0.44f, 0, width * 0.55f, value);
         value_w = text_width(vs, 0, value) + 12.0f;
         u32 col = S.confirm_item == index ? THEME_INK(shown, warn, RGBA(255, 190, 120, 255))
                 : selected                ? THEME_INK(shown, sel_ink, RGBA(240, 244, 252, 255))
@@ -1087,10 +1090,10 @@ static void draw_item(const Item *it, int index, float y, int selected, const Th
         text_draw(right, y + 16.5f, vs, 0, fade(col, a), ALIGN_RIGHT, value);
     }
     /* långa etiketter (t.ex. tyska, japanska) krymper i stället för att krocka med värdet */
-    float ls = text_fit(0.58f, 0.46f, 0, right - value_w - (RIGHT_X + 10.0f), it->label);
+    float ls = text_fit(0.58f, 0.46f, 0, right - value_w - (x + 10.0f), it->label);
     u32 lcol = selected ? THEME_INK(shown, sel_ink, TEXT_MAIN)
                         : THEME_INK(shown, text, RGBA(226, 232, 240, 240));
-    text_draw(RIGHT_X + 10.0f, y + 16.5f, ls, 0, fade(lcol, a), ALIGN_LEFT, it->label);
+    text_draw(x + 10.0f, y + 16.5f, ls, 0, fade(lcol, a), ALIGN_LEFT, it->label);
 }
 
 void settings_draw(void)
@@ -1101,47 +1104,7 @@ void settings_draw(void)
     int cur_sel = *active_sel();
     float cur_scroll = S.subpage ? S.sub_scroll : S.scroll;
     const Theme *shown = shown_theme();
-
-    gfx_begin(THEME_INK(shown, panel_alt, RGBA(9, 13, 19, 255)));
-    draw_background(shown);
-    ui_draw_top_bar_for(0, 1, a, S.time, shown, 0.0f);
-    text_draw(TITLE_X + slide, TITLE_Y, 0.90f, 1, fade(THEME_INK(shown, text, TEXT_MAIN), a), ALIGN_LEFT,
-              S.subpage ? c->name : L(S_SETTINGS));
-
-    /* vänster kategorilista */
-    for (int i = 0; i < CAT_COUNT; i++) {
-        float y = LIST_TOP + i * CAT_STEP;
-        int selected = i == S.cat;
-        if (selected) {
-            float pa = S.focus == 0 ? 0.96f : 0.90f;
-            u32 dark_col;
-            if (shown->ink) {
-                if (S.focus == 0) {
-                    theme_sel_box(shown, LEFT_X, y, LEFT_W, CAT_H, 7.0f, fade(LIGHT, a));
-                    dark_col = fade(shown->ink->sel_ink, a);
-                } else {
-                    gfx_round_rect(LEFT_X, y, LEFT_W, CAT_H, 7.0f, fade(shown->ink->border, 0.92f * a));
-                    gfx_round_rect(LEFT_X + 1.0f, y + 1.0f, LEFT_W - 2.0f, CAT_H - 2.0f, 6.2f,
-                                   fade(shown->ink->panel, 0.92f * a));
-                    dark_col = fade(shown->ink->text, a);
-                }
-            } else {
-                gfx_round_rect(LEFT_X, y, LEFT_W, CAT_H, 7.0f, fade(LIGHT, pa * a));
-                dark_col = fade(RGBA(18, 22, 30, 255), a);
-            }
-            draw_cat_icon(i, LEFT_X + 14.0f, y + CAT_H * 0.5f, dark_col);
-            float cs = text_fit(0.60f, 0.48f, S.focus == 0, LEFT_W - 34.0f, s_cats[i].name);
-            text_draw(LEFT_X + 26.0f + slide, y + 16.5f, cs, S.focus == 0, dark_col, ALIGN_LEFT, s_cats[i].name);
-        } else {
-            float dim_a = S.focus ? (shown->ink ? 0.72f : 0.58f) : (shown->ink ? 0.95f : 0.88f);
-            u32 dim_col = fade(THEME_INK(shown, text_dim, RGBA(154, 166, 186, 235)), a * dim_a);
-            draw_cat_icon(i, LEFT_X + 14.0f, y + CAT_H * 0.5f, dim_col);
-            float cs = text_fit(0.60f, 0.48f, 0, LEFT_W - 34.0f, s_cats[i].name);
-            text_draw(LEFT_X + 26.0f + slide, y + 16.5f, cs, 0, dim_col, ALIGN_LEFT, s_cats[i].name);
-        }
-    }
-
-    /* höger inställningskort */
+    int home = !S.focus && !S.subpage;
     int def_theme = shown == theme_get(0);
     u32 card_bg = shown->ink ? COLOR_ALPHA(shown->ink->panel, (int)(242 * a))
                 : def_theme  ? RGBA(16, 22, 32, (int)(232 * a))
@@ -1149,53 +1112,88 @@ void settings_draw(void)
     u32 card_border = shown->ink ? COLOR_ALPHA(shown->ink->border, (int)(235 * a))
                     : def_theme  ? RGBA(56, 72, 98, (int)(195 * a))
                                  : COLOR_ALPHA(shown->accent, (int)(135 * a));
-    gfx_round_rect(PANEL_X, PANEL_Y, PANEL_W, PANEL_H, 10.0f, card_bg);
-    gfx_ring(PANEL_X, PANEL_Y, PANEL_W, PANEL_H, 10.0f, card_border);
 
-    gfx_clip(PANEL_X + 2.0f, LIST_TOP - 2.0f, PANEL_W - 4.0f, LIST_BOTTOM - LIST_TOP + 4.0f);
-    float top = LIST_TOP - cur_scroll;
-    if (c->desc) {
-        int n = wrap_desc(c->desc);
-        float bh = desc_box_h(c);
-        float edge = clampf((top + bh - LIST_TOP) / (bh * 0.65f), 0.0f, 1.0f);
-        float ba = a * edge;
-        if (ba > 0.02f) {
-            gfx_round_rect(RIGHT_X, top, RIGHT_W, bh, 7.0f,
-                           shown->ink ? COLOR_ALPHA(shown->ink->panel_alt, (int)(225 * ba)) : RGBA(24, 34, 48, (int)(200 * ba)));
-            gfx_ring(RIGHT_X, top, RIGHT_W, bh, 7.0f,
-                     shown->ink ? COLOR_ALPHA(shown->ink->border, (int)(200 * ba)) : RGBA(70, 92, 124, (int)(125 * ba)));
-            draw_info_icon(RIGHT_X + 15.0f, top + bh * 0.5f,
-                           shown->ink ? COLOR_ALPHA(shown->ink->fg_hi, (int)(235 * ba)) : RGBA(168, 182, 204, (int)(235 * ba)));
-            float text_top = top + (bh - n * desc_line_h()) * 0.5f + 9.0f;
-            u32 desc_col = shown->ink ? COLOR_ALPHA(shown->ink->text_dim, (int)(250 * ba)) : RGBA(178, 190, 208, (int)(238 * ba));
-            for (int l = 0; l < n; l++)
-                text_draw(RIGHT_X + 29.0f + slide, text_top + l * desc_line_h(), 0.50f, 0,
-                          desc_col, ALIGN_LEFT, s_desc[l]);
-        }
-    }
-    for (int i = 0; i < c->count; i++) {
-        float y = top + row_y(c, i);
-        if (y < LIST_TOP - ROW_H || y > LIST_BOTTOM)
-            continue;
-        /* tona ut rader som glider ut ur kortet */
-        float edge = clampf((y - (LIST_TOP - ROW_H * 0.5f)) / (ROW_H * 0.55f), 0.0f, 1.0f) *
-                     clampf((LIST_BOTTOM - y) / (ROW_H * 0.55f), 0.0f, 1.0f);
-        float ra = a * edge;
-        int selected = S.focus == 1 && i == cur_sel;
-        if (selected) {
-            if (shown->ink) {
-                theme_sel_box(shown, RIGHT_X, y, RIGHT_W, ROW_H, 7.0f, fade(LIGHT, ra));
+    gfx_begin(THEME_INK(shown, panel_alt, RGBA(9, 13, 19, 255)));
+    draw_background(shown);
+    ui_draw_top_bar_for(0, 1, a, S.time, shown, 0.0f);
+    text_draw(TITLE_X + slide, TITLE_Y, 0.90f, 1, fade(THEME_INK(shown, text, TEXT_MAIN), a), ALIGN_LEFT,
+              home ? L(S_SETTINGS) : c->name);
+
+    if (home) {
+        const float x = 56.0f, y0 = 68.0f, w = 368.0f, h = 178.0f;
+        gfx_round_rect(x, y0, w, h, 11.0f, card_bg);
+        gfx_ring(x, y0, w, h, 11.0f, card_border);
+        gfx_clip(x + 2.0f, y0 + 2.0f, w - 4.0f, h - 4.0f);
+        for (int i = 0; i < CAT_COUNT; i++) {
+            float y = y0 + 6.0f + i * 24.0f;
+            int selected = i == S.cat;
+            u32 fg;
+            if (selected) {
+                if (shown->ink) {
+                    theme_sel_box(shown, x + 8.0f, y, w - 16.0f, CAT_H, 7.0f, fade(LIGHT, a));
+                    fg = fade(shown->ink->sel_ink, a);
+                } else {
+                    gfx_round_rect(x + 8.0f, y, w - 16.0f, CAT_H, 7.0f, fade(LIGHT, 0.96f * a));
+                    fg = fade(RGBA(18, 22, 30, 255), a);
+                }
             } else {
-                gfx_round_rect(RIGHT_X, y, RIGHT_W, ROW_H, 7.0f, RGBA(30, 44, 66, (int)(175 * ra)));
-                gfx_ring(RIGHT_X, y, RIGHT_W, ROW_H, 7.0f, fade(RGBA(236, 240, 246, 245), ra));
+                fg = fade(THEME_INK(shown, text_dim, RGBA(154, 166, 186, 235)), a * 0.92f);
             }
-        } else if (i < c->count - 1 && !(S.focus == 1 && i + 1 == cur_sel)) {
-            u32 sep = shown->ink ? COLOR_ALPHA(shown->ink->border, (int)(160 * ra)) : RGBA(44, 56, 74, (int)(190 * ra));
-            gfx_rect(RIGHT_X + 6.0f, y + ROW_H - 0.5f, RIGHT_W - 12.0f, 1.0f, sep);
+            draw_cat_icon(i, x + 28.0f, y + CAT_H * 0.5f, fg);
+            float cs = text_fit(0.62f, 0.48f, selected, w - 64.0f, s_cats[i].name);
+            text_draw(x + 44.0f + slide, y + 16.5f, cs, selected, fg, ALIGN_LEFT, s_cats[i].name);
         }
-        draw_item(&c->items[i], i, y, selected, shown, ra);
+        gfx_clip_reset();
+    } else {
+        const float panel_x = DETAIL_X, panel_w = DETAIL_W;
+        const float row_x = panel_x + 12.0f, row_w = panel_w - 24.0f;
+        gfx_round_rect(panel_x, PANEL_Y, panel_w, PANEL_H, 10.0f, card_bg);
+        gfx_ring(panel_x, PANEL_Y, panel_w, PANEL_H, 10.0f, card_border);
+
+        gfx_clip(panel_x + 2.0f, LIST_TOP - 2.0f, panel_w - 4.0f, LIST_BOTTOM - LIST_TOP + 4.0f);
+        float top = LIST_TOP - cur_scroll;
+        if (c->desc) {
+            int n = wrap_desc(c->desc, row_w);
+            float bh = desc_box_h(c, row_w);
+            float edge = clampf((top + bh - LIST_TOP) / (bh * 0.65f), 0.0f, 1.0f);
+            float ba = a * edge;
+            if (ba > 0.02f) {
+                gfx_round_rect(row_x, top, row_w, bh, 7.0f,
+                               shown->ink ? COLOR_ALPHA(shown->ink->panel_alt, (int)(225 * ba)) : RGBA(24, 34, 48, (int)(200 * ba)));
+                gfx_ring(row_x, top, row_w, bh, 7.0f,
+                         shown->ink ? COLOR_ALPHA(shown->ink->border, (int)(200 * ba)) : RGBA(70, 92, 124, (int)(125 * ba)));
+                draw_info_icon(row_x + 15.0f, top + bh * 0.5f,
+                               shown->ink ? COLOR_ALPHA(shown->ink->fg_hi, (int)(235 * ba)) : RGBA(168, 182, 204, (int)(235 * ba)));
+                float text_top = top + (bh - n * desc_line_h()) * 0.5f + 9.0f;
+                u32 desc_col = shown->ink ? COLOR_ALPHA(shown->ink->text_dim, (int)(250 * ba)) : RGBA(178, 190, 208, (int)(238 * ba));
+                for (int l = 0; l < n; l++)
+                    text_draw(row_x + 29.0f + slide, text_top + l * desc_line_h(), 0.50f, 0,
+                              desc_col, ALIGN_LEFT, s_desc[l]);
+            }
+        }
+        for (int i = 0; i < c->count; i++) {
+            float y = top + row_y(c, i, row_w);
+            if (y < LIST_TOP - ROW_H || y > LIST_BOTTOM)
+                continue;
+            float edge = clampf((y - (LIST_TOP - ROW_H * 0.5f)) / (ROW_H * 0.55f), 0.0f, 1.0f) *
+                         clampf((LIST_BOTTOM - y) / (ROW_H * 0.55f), 0.0f, 1.0f);
+            float ra = a * edge;
+            int selected = i == cur_sel;
+            if (selected) {
+                if (shown->ink) {
+                    theme_sel_box(shown, row_x, y, row_w, ROW_H, 7.0f, fade(LIGHT, ra));
+                } else {
+                    gfx_round_rect(row_x, y, row_w, ROW_H, 7.0f, RGBA(30, 44, 66, (int)(175 * ra)));
+                    gfx_ring(row_x, y, row_w, ROW_H, 7.0f, fade(RGBA(236, 240, 246, 245), ra));
+                }
+            } else if (i < c->count - 1 && i + 1 != cur_sel) {
+                u32 sep = shown->ink ? COLOR_ALPHA(shown->ink->border, (int)(160 * ra)) : RGBA(44, 56, 74, (int)(190 * ra));
+                gfx_rect(row_x + 6.0f, y + ROW_H - 0.5f, row_w - 12.0f, 1.0f, sep);
+            }
+            draw_item(&c->items[i], i, y, selected, shown, ra, row_x, row_w);
+        }
+        gfx_clip_reset();
     }
-    gfx_clip_reset();
 
     /* Figma: inställningarna har ingen dockad fotlist, bara fria knapptips */
     draw_hints(shown, a);
