@@ -2540,6 +2540,7 @@ static void launch_selected_game(Ui *ui)
     int idx = ui_selected(ui);
     if (idx < 0)
         return;
+    ui->launch_from_popup = 1;
     ui->launch = 0;
     if (s_meta) {
         meta(idx)->played = ++s_played_max;
@@ -2605,6 +2606,10 @@ int ui_update(Ui *ui, const UiInput *in, float dt)
 
     if (ui->launch >= 0) {
         preview_want(NULL, -1); /* spelets musik ska inte spela över startljudet */
+        if (ui->launch_from_popup) {
+            ui->still += dt;
+            update_background(ui, dt);
+        }
         if (ui->tab == TAB_GAMES || ui->tab == TAB_APPS)
             ui->pos = approach(ui->pos, ui->sel[ui->tab], 12.0f, dt);
         ui->launch += dt / LAUNCH_LEN;
@@ -3471,7 +3476,7 @@ static void draw_row(Ui *ui)
     const LoaderView *v = view(ui);
     const Theme *th = theme_cur();
     float art_a = ui_art_alpha(ui);
-    float launch = ui->launch < 0 ? 0 : smooth(ui->launch);
+    float launch = ui->launch < 0 || ui->launch_from_popup ? 0 : smooth(ui->launch);
     float row_alpha = ui->intro * smooth(ui->tab_anim);
     int total = v->count > 0 ? v->count + 1 : 0; /* +1 för Spelbibliotek-kortet längst till höger */
     int first = (int)floorf(ui->pos) - 2, last = (int)floorf(ui->pos) + 8;
@@ -3671,7 +3676,7 @@ static void draw_games_redesign(Ui *ui)
     const Theme *th = theme_cur();
     float art_a = ui_art_alpha(ui);
     float a = ui->intro * smooth(ui->tab_anim);
-    float launch = ui->launch < 0 ? 0 : smooth(ui->launch);
+    float launch = ui->launch < 0 || ui->launch_from_popup ? 0 : smooth(ui->launch);
     float ui_a = a * (1.0f - smooth(launch * 2.0f));
     if (!v->count)
         return;
@@ -4201,7 +4206,7 @@ static void draw_library(Ui *ui)
     const LoaderView *v = view(ui);
     const Theme *t = theme_cur();
     float art_a = ui_art_alpha(ui);
-    float launch = ui->launch < 0 ? 0 : smooth(ui->launch);
+    float launch = ui->launch < 0 || ui->launch_from_popup ? 0 : smooth(ui->launch);
     float a = ui->intro * smooth(ui->tab_anim);
     float ui_a = a * (1 - smooth(launch * 2));
     float slide = (1 - smooth(ui->tab_anim)) * 10;
@@ -5412,6 +5417,54 @@ static void draw_empty(Ui *ui)
               with_alpha(ink_over_art(th, th->ink ? th->ink->text_dim : TEXT_DIM, TEXT_DIM, art_a), a), ALIGN_LEFT, hint);
 }
 
+static float rounded_tex_inset(float distance, float radius)
+{
+    if (distance >= radius)
+        return 0.0f;
+    float edge = radius - distance;
+    return radius - sqrtf(fmaxf(0.0f, radius * radius - edge * edge));
+}
+
+/* Draw a texture through thin horizontal slices so its corners follow the card's rounded shape. */
+static void draw_rounded_tex(const Texture *tex, float x, float y, float w, float h, float radius, u32 tint)
+{
+    if (!tex || w <= 0 || h <= 0)
+        return;
+    if (radius <= 0.5f) {
+        gfx_tex(tex, x, y, w, h, tint);
+        return;
+    }
+
+    float limit = fminf(w, h) * 0.5f;
+    if (radius > limit)
+        radius = limit;
+    const float step = 2.0f;
+    int bands = (int)ceilf(radius / step);
+    for (int i = 0; i < bands; i++) {
+        float by = i * step;
+        float bh = fminf(step, radius - by);
+        float inset = rounded_tex_inset(by, radius);
+        float sx = (inset / w) * tex->w;
+        float sw = ((w - 2.0f * inset) / w) * tex->w;
+        float sy = (by / h) * tex->h;
+        float sh = (bh / h) * tex->h;
+        gfx_tex_sub(tex, sx, sy, sw, sh, x + inset, y + by, w - 2.0f * inset, bh, tint);
+
+        float bottom_y = h - by - bh;
+        float bottom_inset = rounded_tex_inset(by, radius);
+        sy = (bottom_y / h) * tex->h;
+        sh = (bh / h) * tex->h;
+        gfx_tex_sub(tex, bottom_inset / w * tex->w, sy,
+                    ((w - 2.0f * bottom_inset) / w) * tex->w, sh,
+                    x + bottom_inset, y + bottom_y, w - 2.0f * bottom_inset, bh, tint);
+    }
+
+    float middle_y = radius, middle_h = h - 2.0f * radius;
+    if (middle_h > 1.0f)
+        gfx_tex_sub(tex, 0, (middle_y / h) * tex->h, tex->w, (middle_h / h) * tex->h,
+                    x, y + middle_y, w, middle_h, tint);
+}
+
 static void draw_launch_confirm(Ui *ui)
 {
     const Theme *th = theme_cur();
@@ -5425,22 +5478,14 @@ static void draw_launch_confirm(Ui *ui)
     u32 main_text = THEME_INK(th, text, TEXT_MAIN);
     u32 accent = theme_toggle_on(th);
 
-    popup_dim(a);
+    gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(0, 0, 0, (int)(110 * a)));
     gfx_glow(x, y + 3.0f * scale, w, h, 10.0f * scale, RGBA(0, 0, 0, (int)(110 * a)));
-    gfx_round_rect(x, y, w, h, 18.0f * scale,
-                   COLOR_ALPHA(RGBA(238, 242, 250, 255), (int)(100 * a)));
-    gfx_round_rect(x + scale, y + scale, w - 2.0f * scale, h - 2.0f * scale,
-                   17.0f * scale, panel);
+    gfx_round_rect(x, y, w, h, 18.0f * scale, panel);
 
-    /* The selected game's cover fills the card behind its icon and launch controls. */
-    float art_x = x + 10.0f * scale, art_y = y + 8.0f * scale;
-    float art_w = w - 20.0f * scale, art_h = h - 16.0f * scale;
     int idx = ui_selected(ui);
     if (ui->bg_cur && ui->bg_index == idx) {
-        gfx_clip(art_x, art_y, art_w, art_h);
-        gfx_tex(ui->bg_cur, art_x, art_y, art_w, art_h, RGBA(255, 255, 255, (int)(255 * a)));
-        gfx_rect(art_x, art_y, art_w, art_h, RGBA(8, 11, 19, (int)(112 * a)));
-        gfx_clip_reset();
+        draw_rounded_tex(ui->bg_cur, x, y, w, h, 18.0f * scale, RGBA(255, 255, 255, (int)(255 * a)));
+        gfx_round_rect(x, y, w, h, 18.0f * scale, RGBA(8, 11, 19, (int)(112 * a)));
     }
 
     IconSlot *slot = loader_icon(idx);
@@ -5471,15 +5516,56 @@ static void draw_launch_confirm(Ui *ui)
     const float bx = cx - bw * 0.5f, by = y + 111.0f * scale;
     gfx_round_rect(bx, by, bw, bh, 9.0f * scale,
                    COLOR_ALPHA(RGBA(24, 130, 74, 255), (int)(255 * a)));
-    theme_button(th, cx - 17.0f * scale, by + bh * 0.5f, 4.5f * scale, BTN_CROSS, 0,
-                 with_alpha(LIGHT, a), with_alpha(DARK, a));
-    text_draw(cx + 7.0f * scale, by + 17.5f * scale, 0.48f * scale, 1,
+    text_draw(cx, by + 17.5f * scale, 0.48f * scale, 1,
               with_alpha(RGBA(255, 255, 255, 255), a), ALIGN_CENTER, L(S_PLAY));
+}
 
-    theme_button(th, x + 17.0f * scale, y + 146.0f * scale, 5.0f * scale, BTN_CIRCLE, 0,
-                 with_alpha(LIGHT, a), with_alpha(DARK, a));
-    text_draw(x + 28.0f * scale, y + 149.5f * scale, 0.44f * scale, 0,
-              with_alpha(main_text, a), ALIGN_LEFT, L(S_BACK));
+static void draw_launch_transition(Ui *ui)
+{
+    const Theme *th = theme_cur();
+    float p = smooth(ui->launch);
+    float fade = 1.0f - smooth(p * 2.2f);
+    float w = lerpf(300.0f, SCREEN_W, p), h = lerpf(160.0f, SCREEN_H, p);
+    float x = (SCREEN_W - w) * 0.5f, y = (SCREEN_H - h) * 0.5f;
+    float r = 18.0f * (1.0f - p);
+    float cx = SCREEN_W * 0.5f;
+    int idx = ui_selected(ui);
+    u32 panel = th->ink ? th->ink->panel : RGBA(20, 25, 35, 255);
+    u32 main_text = THEME_INK(th, text, TEXT_MAIN);
+    u32 accent = theme_toggle_on(th);
+
+    gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(0, 0, 0, (int)(110.0f * (1.0f - p))));
+    gfx_round_rect(x, y, w, h, r, panel);
+    if (ui->bg_cur && ui->bg_index == idx) {
+        draw_rounded_tex(ui->bg_cur, x, y, w, h, r, RGBA(255, 255, 255, 255));
+        if (p < 1.0f)
+            gfx_round_rect(x, y, w, h, r, RGBA(8, 11, 19, (int)(112.0f * (1.0f - p))));
+    }
+
+    if (fade > 0.01f) {
+        IconSlot *slot = loader_icon(idx);
+        float icon_w = lerpf(78.0f, 120.0f, p), icon_h = lerpf(43.0f, 67.0f, p);
+        float icon_x = cx - icon_w * 0.5f, icon_y = y + 14.0f * (1.0f - p);
+        if (slot && slot->state == SLOT_READY && slot->tex) {
+            gfx_round_rect(icon_x - 3.0f, icon_y - 3.0f, icon_w + 6.0f, icon_h + 6.0f, 8.0f * (1.0f - p),
+                           RGBA(8, 11, 19, (int)(130.0f * fade)));
+            gfx_tex(slot->tex, icon_x, icon_y, icon_w, icon_h, RGBA(255, 255, 255, (int)(255.0f * fade)));
+        }
+        if (idx >= 0) {
+            char item_name[96] = "";
+            text_ellipsis(item_name, sizeof(item_name), ui->list->items[idx].title, 0.60f, 272.0f);
+            float text_y = y + 76.0f * (1.0f - p);
+            text_draw(cx, text_y, 0.60f, 1, with_alpha(main_text, fade), ALIGN_CENTER, item_name);
+        }
+        text_draw(cx, y + 96.0f * (1.0f - p), 0.52f, 0,
+                  with_alpha(main_text, fade), ALIGN_CENTER, L(S_LAUNCH_CONFIRM));
+        float button_w = lerpf(88.0f, 110.0f, p), button_h = lerpf(25.0f, 32.0f, p);
+        float button_y = y + 111.0f * (1.0f - p);
+        gfx_round_rect(cx - button_w * 0.5f, button_y, button_w, button_h, 9.0f * (1.0f - p),
+                       RGBA(24, 130, 74, (int)(255.0f * fade)));
+        text_draw(cx, button_y + button_h * 0.70f, 0.48f, 1,
+                  with_alpha(RGBA(255, 255, 255, 255), fade), ALIGN_CENTER, L(S_PLAY));
+    }
 }
 
 void ui_draw(Ui *ui)
@@ -5558,6 +5644,8 @@ void ui_draw(Ui *ui)
                   ui->umd_video_confirm_sel, 1.0f);
     } else if (ui->launch_confirm)
         draw_launch_confirm(ui);
+    else if (ui->launch_from_popup && ui->launch >= 0)
+        draw_launch_transition(ui);
     osd_draw();
 
     /* in- och uttoning från/till svart */

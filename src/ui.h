@@ -32,6 +32,7 @@ typedef struct {
     float intro;         /* 0→1 vid start */
     float launch;        /* <0 = inaktiv, annars 0→1 */
     int launch_confirm;
+    int launch_from_popup;
     float launch_confirm_anim;
     int confirm_circle;  /* systeminställning: ○ bekräftar */
     int can_launch;      /* 0 = ARK saknas (t.ex. PPSSPP) */
