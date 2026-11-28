@@ -382,9 +382,10 @@ void theme_backdrop(const Theme *t, float time, const float tone[3], int setting
             gfx_tex(bg, 0, 0, SCREEN_W, SCREEN_H, RGBA(255, 255, 255, 255));
             return;
         }
-    } else if (s_anniv_bg) {
-        theme_term();
     }
+    /* Keep the last anniversary texture cached while browsing other themes.
+     * Theme previews otherwise decode the embedded JPEG again on every return.
+     * theme_term() releases this single texture during app shutdown. */
     if (settings) {
         gfx_gradient_v(0, 0, SCREEN_W, SCREEN_H, t->stop, t->sbottom);
         if (t->ink) {
