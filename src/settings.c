@@ -411,24 +411,6 @@ static void fill_storage(Category *c)
         fill_storage_dev(c, L(S_F_MS), &st.ms, S_STORAGE_NOT_INSERTED);
 }
 
-static void storage_preview(char *out, int size)
-{
-    SysStorage st;
-    sys_storage(&st);
-    const SysStorageDev *d = (st.has_internal && st.internal.present) ? &st.internal
-                           : (st.has_ms && st.ms.present)            ? &st.ms
-                                                                     : NULL;
-    if (d) {
-        char num[24];
-        fmt_bytes(num, sizeof(num), d->free_bytes);
-        snprintf(out, size, L(S_F_FREE), num);
-    } else if (st.has_internal) {
-        snprintf(out, size, "%s", L(S_STORAGE_UNAVAILABLE));
-    } else {
-        snprintf(out, size, "%s", L(S_STORAGE_NOT_INSERTED));
-    }
-}
-
 /* "ARK-5 · PSP-2000" – vilken CFW och modell psp5 upptäckte */
 static const char *system_name(void)
 {
@@ -550,11 +532,9 @@ static void build(int rebuild)
     action(c, L(S_USB_MODE), SA_USB, 0);
     subpage(c, L(S_DATETIME), SUB_DATETIME, NULL);
     subpage(c, L(S_CAT_INFO), SUB_INFO, model_name());
-    {
-        char prev[48];
-        storage_preview(prev, sizeof(prev));
-        subpage(c, L(S_STORAGE), SUB_STORAGE, prev);
-    }
+    /* Reading device free space can block on a missing or busy memory stick.
+     * Query it only when the Storage subpage is opened. */
+    subpage(c, L(S_STORAGE), SUB_STORAGE, NULL);
     action(c, L(S_SAVEDATA), SA_SAVEDATA, 0);
     if (!psp1000)
         toggle(c, L(S_USB_CHARGE), &g_cfw.usbcharge);
@@ -626,16 +606,13 @@ static void build(int rebuild)
 
     c = &s_sub[SUB_INFO - 1];
     c->name = L(S_CAT_INFO);
-    fill_about(c);
 
     c = &s_sub[SUB_STORAGE - 1];
     c->name = L(S_STORAGE);
-    fill_storage(c);
 }
 
 void settings_open(void)
 {
-    font_ensure_cjk(); /* språkens egna namn (Русский, 日本語) */
     char path[200];
     snprintf(path, sizeof(path), "%sSETTINGS.TXT", sys_ark_dir());
     arkcfg_load(path);
@@ -855,12 +832,9 @@ int settings_update(const UiInput *in, float dt)
         } else if ((p & back_btn) || ((p & PSP_CTRL_LEFT) && it->type != IT_CHOICE)) {
             int was_sub = S.subpage != SUB_NONE;
             if (S.subpage) {
-                int prev_sub = S.subpage;
                 S.subpage = SUB_NONE;
                 c = active_cat();
                 sel = active_sel();
-                if (prev_sub == SUB_STORAGE && *sel >= 0 && *sel < c->count && c->items[*sel].action == SUB_STORAGE)
-                    storage_preview(c->items[*sel].info, sizeof(c->items[*sel].info));
             } else {
                 S.focus = 0;
             }
