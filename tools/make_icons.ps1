@@ -288,6 +288,39 @@ function Downsample($canvas) {
     return ,$out
 }
 
+function New-AlphaImageCanvas($path, $size) {
+    $src = [System.Drawing.Bitmap]::FromFile($path)
+    $bmp = New-Object System.Drawing.Bitmap ($size * $S), ($size * $S)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.Clear([System.Drawing.Color]::Transparent)
+    $g.SmoothingMode = 'HighQuality'; $g.InterpolationMode = 'HighQualityBicubic'
+    $g.PixelOffsetMode = 'HighQuality'
+    $g.DrawImage($src, 0, 0, $bmp.Width, $bmp.Height)
+    $src.Dispose()
+    return @($bmp, $g, $size, $size)
+}
+
+function DownsampleAlpha($canvas) {
+    $bmp = $canvas[0]; $W = $canvas[2]; $H = $canvas[3]; $BW = $W * $S; $BH = $H * $S
+    $out = New-Object 'int[]' ($W * $H)
+    $rect = New-Object System.Drawing.Rectangle 0, 0, $BW, $BH
+    $data = $bmp.LockBits($rect, 'ReadOnly', [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $bytes = New-Object 'byte[]' ($data.Stride * $BH)
+    [System.Runtime.InteropServices.Marshal]::Copy($data.Scan0, $bytes, 0, $bytes.Length)
+    $bmp.UnlockBits($data)
+    for ($y = 0; $y -lt $H; $y++) { for ($x = 0; $x -lt $W; $x++) {
+        $sum = 0
+        for ($j = 0; $j -lt $S; $j++) { $row = ($y * $S + $j) * $data.Stride + $x * $S * 4
+            for ($i = 0; $i -lt $S; $i++) { $sum += $bytes[$row + $i * 4 + 3] } }
+        $out[$y * $W + $x] = [int][Math]::Round($sum / ($S * $S))
+    } }
+    return ,$out
+}
+
+$mediaImage = New-AlphaImageCanvas (Join-Path $project 'RESOURCE-ICONS\image-folder_12075459.png') 64
+$mediaMusic = New-AlphaImageCanvas (Join-Path $project 'RESOURCE-ICONS\music-folder_10178426.png') 64
+$mediaVideo = New-AlphaImageCanvas (Join-Path $project 'RESOURCE-ICONS\video-folder_12075453.png') 64
+
 $icons = @(
     @('ICON_SEARCH', $search, 'ICON_N * ICON_N'),
     @('ICON_GEAR', $gear, 'ICON_N * ICON_N'),
@@ -307,7 +340,10 @@ $icons = @(
     @('ICON_SHLD_PLATE', $shldplate, 'ICON_SHLD_W * ICON_SHLD_H'),
     @('ICON_SHLD_L', $shldl, 'ICON_SHLD_W * ICON_SHLD_H'),
     @('ICON_SHLD_R', $shldr, 'ICON_SHLD_W * ICON_SHLD_H'),
-    @('ICON_PS_LOGO', $pslogo, 'ICON_N * ICON_N')
+    @('ICON_PS_LOGO', $pslogo, 'ICON_N * ICON_N'),
+    @('ICON_MEDIA_IMAGE', $mediaImage, 'ICON_MEDIA_N * ICON_MEDIA_N', 'alpha'),
+    @('ICON_MEDIA_MUSIC', $mediaMusic, 'ICON_MEDIA_N * ICON_MEDIA_N', 'alpha'),
+    @('ICON_MEDIA_VIDEO', $mediaVideo, 'ICON_MEDIA_N * ICON_MEDIA_N', 'alpha')
 )
 $btnIcons = @(
     @('ICON_SYM_CROSS', $symcross, 'ICON_SYM_N * ICON_SYM_N'),
@@ -322,6 +358,7 @@ $sb = New-Object System.Text.StringBuilder
 [void]$sb.AppendLine('#define ICON_CC_N 24')
 [void]$sb.AppendLine('#define ICON_SHLD_W 18')
 [void]$sb.AppendLine('#define ICON_SHLD_H 13')
+[void]$sb.AppendLine('#define ICON_MEDIA_N 64')
 [void]$sb.AppendLine('#define ICON_SYM_N 24')
 [void]$sb.AppendLine('#ifndef ICONS_ONLY_BUTTONS')
 $allCount = $icons.Count + $btnIcons.Count
@@ -330,13 +367,14 @@ $pg = [System.Drawing.Graphics]::FromImage($preview); $pg.Clear([System.Drawing.
 $ox = 8
 foreach ($icon in $icons) {
     $W = $icon[1][2]; $H = $icon[1][3]
-    $a = Downsample $icon[1]
+    $previewScale = if ($W -gt 24 -or $H -gt 24) { 3 } else { 8 }
+    $a = if ($icon.Count -gt 3 -and $icon[3] -eq 'alpha') { DownsampleAlpha $icon[1] } else { Downsample $icon[1] }
     [void]$sb.AppendLine("static const unsigned char $($icon[0])[$($icon[2])] = {")
     for ($y = 0; $y -lt $H; $y++) { [void]$sb.AppendLine('    ' + (($a[($y * $W)..($y * $W + $W - 1)]) -join ',') + ',') }
     [void]$sb.AppendLine('};')
     for ($y = 0; $y -lt $H; $y++) { for ($x = 0; $x -lt $W; $x++) {
         $v = [int](30 + $a[$y * $W + $x] * 225 / 255)
-        $pg.FillRectangle((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb($v, $v, $v + [int](4 * (255 - $a[$y * $W + $x]) / 255)))), $ox + $x * 8, 8 + $y * 8, 8, 8)
+        $pg.FillRectangle((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb($v, $v, $v + [int](4 * (255 - $a[$y * $W + $x]) / 255)))), $ox + $x * $previewScale, 8 + $y * $previewScale, $previewScale, $previewScale)
     } }
     $ox += 24 * 8 + 8
 }

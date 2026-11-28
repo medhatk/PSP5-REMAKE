@@ -196,7 +196,8 @@ void ui_draw_footer_bar(float alpha);
 /* Förrenderade ikoner (tools/make_icons.ps1): kategorier 16 x 16, Control Center 24 x 24. */
 enum {
     UI_ICON_CAT_PSP5, UI_ICON_CAT_THEME, UI_ICON_CAT_PERF, UI_ICON_CAT_SYSTEM, UI_ICON_CAT_PLUGINS,
-    UI_ICON_CAT_POWER, UI_ICON_CC_USB, UI_ICON_CC_GEAR, UI_ICON_COUNT
+    UI_ICON_CAT_POWER, UI_ICON_CC_USB, UI_ICON_CC_GEAR,
+    UI_ICON_MEDIA_IMAGE, UI_ICON_MEDIA_MUSIC, UI_ICON_MEDIA_VIDEO, UI_ICON_COUNT
 };
 void ui_draw_mask_icon(int id, float cx, float cy, u32 color);
 void ui_toast(Ui *ui, const char *msg);

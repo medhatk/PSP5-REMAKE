@@ -3140,11 +3140,30 @@ void ui_draw_mask_icon(int id, float cx, float cy, u32 c)
 {
     static const unsigned char *const masks[UI_ICON_COUNT] = {
         ICON_CAT_PSP5, ICON_CAT_THEME, ICON_CAT_PERF, ICON_CAT_SYSTEM, ICON_CAT_PLUGINS, ICON_CAT_POWER,
-        ICON_CC_USB, ICON_CC_GEAR
+        ICON_CC_USB, ICON_CC_GEAR, ICON_MEDIA_IMAGE, ICON_MEDIA_MUSIC, ICON_MEDIA_VIDEO
     };
     if (id < 0 || id >= UI_ICON_COUNT)
         return;
-    draw_icon_n(masks[id], id >= UI_ICON_CC_USB ? ICON_CC_N : ICON_N, &s_mask_tex[id], cx, cy, c);
+    int n = id >= UI_ICON_MEDIA_IMAGE ? ICON_MEDIA_N : id >= UI_ICON_CC_USB ? ICON_CC_N : ICON_N;
+    draw_icon_n(masks[id], n, &s_mask_tex[id], cx, cy, c);
+}
+
+static void draw_media_mask_icon(int id, float cx, float cy, float size, u32 c)
+{
+    static const unsigned char *const masks[3] = { ICON_MEDIA_IMAGE, ICON_MEDIA_MUSIC, ICON_MEDIA_VIDEO };
+    int slot = id - UI_ICON_MEDIA_IMAGE;
+    if (slot < 0 || slot >= 3)
+        return;
+    Texture **tex = &s_mask_tex[id];
+    if (!*tex && (*tex = tex_create(ICON_MEDIA_N, ICON_MEDIA_N, GU_PSM_8888))) {
+        u32 *px = (*tex)->data;
+        for (int row = 0; row < ICON_MEDIA_N; row++)
+            for (int col = 0; col < ICON_MEDIA_N; col++)
+                px[row * (*tex)->stride + col] = RGBA(255, 255, 255, masks[slot][row * ICON_MEDIA_N + col]);
+        tex_flush(*tex);
+    }
+    if (*tex)
+        gfx_tex(*tex, cx - size * 0.5f, cy - size * 0.5f, size, size, c);
 }
 
 static void draw_search_icon(float cx, float cy, u32 c)
@@ -3903,23 +3922,9 @@ static void draw_media_card(int kind, float x, float y, float w, float h, float 
                      : RGBA((cc & 0xFF) + 6, ((cc >> 8) & 0xFF) + 7, ((cc >> 16) & 0xFF) + 12, (int)(238 * alpha));
     gfx_round_rect(x, y, w, h, r, bg);
     float cx = x + w / 2, cy = y + h / 2;
-    u32 ic = th->ink ? COLOR_ALPHA(th->ink->fg_hi, (int)((185 + 65 * focus) * alpha))
-                     : RGBA(242, 244, 250, (int)((185 + 65 * focus) * alpha));
-    u32 hole = bg;
-    if (kind == 0) { /* Musik: not */
-        draw_note(cx, cy + 2.0f * s, 32.0f * s, ic);
-    } else if (kind == 1) { /* Bilder: ram med sol och berg */
-        gfx_round_rect(cx - 15.0f * s, cy - 11.5f * s, 30.0f * s, 23.0f * s, 4.0f * s, ic);
-        gfx_round_rect(cx - 12.2f * s, cy - 8.7f * s, 24.4f * s, 17.4f * s, 2.2f * s, hole);
-        gfx_circle(cx - 5.5f * s, cy - 2.8f * s, 2.6f * s, ic);
-        float m[6] = { cx - 7.5f * s, cy + 7.0f * s, cx + 2.2f * s, cy - 2.2f * s, cx + 10.5f * s, cy + 7.0f * s };
-        gfx_fan(cx + 2.0f * s, cy + 4.0f * s, m, 3, ic);
-    } else { /* Videor: filmruta med play-triangel */
-        gfx_round_rect(cx - 15.5f * s, cy - 11.5f * s, 31.0f * s, 23.0f * s, 4.0f * s, ic);
-        gfx_round_rect(cx - 12.5f * s, cy - 8.5f * s, 25.0f * s, 17.0f * s, 2.2f * s, hole);
-        float tri[6] = { cx - 3.6f * s, cy - 5.2f * s, cx + 5.6f * s, cy, cx - 3.6f * s, cy + 5.2f * s };
-        gfx_fan(cx, cy, tri, 3, ic);
-    }
+    u32 ic = COLOR_ALPHA(theme_toggle_on(th), (int)((185 + 65 * focus) * alpha));
+    static const int media_icons[3] = { UI_ICON_MEDIA_MUSIC, UI_ICON_MEDIA_IMAGE, UI_ICON_MEDIA_VIDEO };
+    draw_media_mask_icon(media_icons[kind], cx, cy, 54.0f * s, ic);
     if (focus > 0.01f)
         gfx_ring(x - 4, y - 4, w + 8, h + 8, r + 4,
                  COLOR_ALPHA(THEME_INK(th, sel_edge, RGBA(240, 240, 244, 255)), (int)(235 * focus * alpha)));
