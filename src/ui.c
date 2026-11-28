@@ -2560,7 +2560,7 @@ int ui_update(Ui *ui, const UiInput *in, float dt)
     if (ui->video_player)
         return UI_NONE; /* playback controls are consumed inside the active GU frame */
     if (ui->launch_confirm) {
-        int move = step_input(ui, in, dt, 1);
+        int move = step_input(ui, in, dt, 0);
         if (move) {
             ui->launch_confirm_sel = (ui->launch_confirm_sel + (move > 0 ? 1 : -1) + 2) % 2;
             sound_play(SND_MOVE);
@@ -3171,11 +3171,14 @@ void ui_draw_mask_icon(int id, float cx, float cy, u32 c)
 {
     static const unsigned char *const masks[UI_ICON_COUNT] = {
         ICON_CAT_PSP5, ICON_CAT_THEME, ICON_CAT_PERF, ICON_CAT_SYSTEM, ICON_CAT_PLUGINS, ICON_CAT_POWER,
-        ICON_CC_USB, ICON_CC_GEAR, ICON_MEDIA_IMAGE, ICON_MEDIA_MUSIC, ICON_MEDIA_VIDEO, ICON_LIBRARY_GAME
+        ICON_CAT_ABOUT_PS, ICON_CC_USB, ICON_CC_GEAR,
+        ICON_MEDIA_IMAGE, ICON_MEDIA_MUSIC, ICON_MEDIA_VIDEO, ICON_LIBRARY_GAME
     };
     if (id < 0 || id >= UI_ICON_COUNT)
         return;
-    int n = id >= UI_ICON_MEDIA_IMAGE ? ICON_MEDIA_N : id >= UI_ICON_CC_USB ? ICON_CC_N : ICON_N;
+    int n = id >= UI_ICON_MEDIA_IMAGE ? ICON_MEDIA_N
+          : id == UI_ICON_CAT_ABOUT ? ICON_ABOUT_N
+          : id >= UI_ICON_CC_USB ? ICON_CC_N : ICON_N;
     draw_icon_n(masks[id], n, &s_mask_tex[id], cx, cy, c);
 }
 
@@ -5433,6 +5436,56 @@ static void draw_empty(Ui *ui)
               with_alpha(ink_over_art(th, th->ink ? th->ink->text_dim : TEXT_DIM, TEXT_DIM, art_a), a), ALIGN_LEFT, hint);
 }
 
+static void draw_launch_confirm(Ui *ui)
+{
+    const Theme *th = theme_cur();
+    const float w = 360.0f, h = 200.0f;
+    const float x = (SCREEN_W - w) * 0.5f, y = (SCREEN_H - h) * 0.5f;
+    const float cx = SCREEN_W * 0.5f;
+    u32 panel = th->ink ? COLOR_ALPHA(th->ink->panel, 250) : RGBA(20, 25, 35, 248);
+    u32 shell = th->ink ? COLOR_ALPHA(th->ink->border, 110) : RGBA(238, 240, 248, 70);
+    u32 edge = th->ink ? COLOR_ALPHA(th->ink->border_hi, 200) : RGBA(238, 240, 248, 135);
+    u32 main_text = THEME_INK(th, text, TEXT_MAIN);
+    u32 sub_text = THEME_INK(th, text_dim, TEXT_DIM);
+    u32 accent = theme_toggle_on(th);
+
+    popup_dim(1.0f);
+    gfx_glow(x, y + 3.0f, w, h, 14.0f, RGBA(0, 0, 0, 130));
+    gfx_round_rect(x, y, w, h, 22.0f, shell);
+    gfx_ring(x, y, w, h, 22.0f, edge);
+    gfx_round_rect(x + 5.0f, y + 5.0f, w - 10.0f, h - 10.0f, 18.0f, panel);
+
+    float badge_y = y + 39.0f;
+    gfx_circle(cx, badge_y, 24.0f, COLOR_ALPHA(accent, 34));
+    gfx_circle(cx, badge_y, 17.0f, COLOR_ALPHA(accent, 180));
+    text_draw(cx, badge_y + 6.5f, 0.90f, 1, THEME_INK(th, pill_ink, DARK), ALIGN_CENTER, "?");
+
+    text_draw(cx, y + 91.0f, 0.76f, 1, main_text, ALIGN_CENTER, L(S_LAUNCH_CONFIRM));
+    char item_name[96] = "";
+    int idx = ui_selected(ui);
+    if (idx >= 0)
+        text_ellipsis(item_name, sizeof(item_name), ui->list->items[idx].title, 0.50f, w - 48.0f);
+    if (item_name[0])
+        text_draw(cx, y + 113.0f, 0.50f, 0, sub_text, ALIGN_CENTER, item_name);
+
+    const char *labels[2] = { L(S_PLAY), L(S_UMD_VIDEO_CANCEL) };
+    const u32 semantic[2] = { POPUP_SUCCESS, POPUP_DANGER };
+    const u32 selected_fill[2] = { RGBA(24, 130, 74, 255), RGBA(192, 40, 40, 255) };
+    const float bw = 144.0f, bh = 38.0f, gap = 16.0f;
+    const float bx[2] = { cx - gap * 0.5f - bw, cx + gap * 0.5f };
+    const float by = y + 143.0f;
+    for (int i = 0; i < 2; i++) {
+        int selected = i == ui->launch_confirm_sel;
+        u32 fill = selected ? selected_fill[i] : (th->ink ? COLOR_ALPHA(th->ink->panel_alt, 238)
+                                                                : RGBA(255, 255, 255, 14));
+        u32 border = selected ? selected_fill[i] : edge;
+        u32 label = selected ? RGBA(255, 255, 255, 255) : semantic[i];
+        gfx_round_rect(bx[i], by, bw, bh, 10.0f, fill);
+        gfx_ring(bx[i], by, bw, bh, 10.0f, border);
+        text_draw(bx[i] + bw * 0.5f, by + 24.5f, 0.58f, 1, label, ALIGN_CENTER, labels[i]);
+    }
+}
+
 void ui_draw(Ui *ui)
 {
     const Theme *th = theme_cur();
@@ -5507,15 +5560,8 @@ void ui_draw(Ui *ui)
         popup_dim(1.0f);
         popup_ask((const char (*)[96])lines, n, 15.0f, NULL, labels, colors, 2,
                   ui->umd_video_confirm_sel, 1.0f);
-    } else if (ui->launch_confirm) {
-        char lines[2][96] = {{0}};
-        int n = text_wrap(L(S_LAUNCH_CONFIRM), 0.58f, 226.0f, lines, 2);
-        const char *labels[2] = { L(S_PLAY), L(S_UMD_VIDEO_CANCEL) };
-        const u32 colors[2] = { POPUP_SUCCESS, POPUP_DANGER };
-        popup_dim(1.0f);
-        popup_ask((const char (*)[96])lines, n, 15.0f, NULL, labels, colors, 2,
-                  ui->launch_confirm_sel, 1.0f);
-    }
+    } else if (ui->launch_confirm)
+        draw_launch_confirm(ui);
     osd_draw();
 
     /* in- och uttoning från/till svart */

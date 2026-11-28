@@ -20,7 +20,6 @@
 #include "datetime.h"
 #include "ui.h" /* bilderna i PICTURE */
 
-#define TITLE_X     16.0f
 #define TITLE_Y     50.0f
 #define CAT_H       22.0f
 #define PANEL_Y     56.0f
@@ -974,10 +973,12 @@ static void draw_info_icon(float cx, float cy, u32 col)
     gfx_rect(cx - 0.8f, cy - 0.7f, 1.6f, 4.3f, col);
 }
 
-/* Kategoriikoner: förrenderade tunna konturer (tools/make_icons.ps1), samma stil som toppraden. */
+/* Kategoriikoner: förrenderade former från tools/make_icons.ps1, färgas efter den valda raden. */
 static void draw_cat_icon(int cat, float cx, float cy, u32 col)
 {
-    if (cat >= 0 && cat < CAT_COUNT)
+    if (cat == CAT_ABOUT)
+        ui_draw_mask_icon(UI_ICON_CAT_ABOUT, cx, cy, col);
+    else if (cat >= 0 && cat < CAT_ABOUT)
         ui_draw_mask_icon(UI_ICON_CAT_PSP5 + cat, cx, cy, col);
 }
 
@@ -1116,8 +1117,8 @@ void settings_draw(void)
     gfx_begin(THEME_INK(shown, panel_alt, RGBA(9, 13, 19, 255)));
     draw_background(shown);
     ui_draw_top_bar_for(0, 1, a, S.time, shown, 0.0f);
-    text_draw(TITLE_X + slide, TITLE_Y, 0.90f, 1, fade(THEME_INK(shown, text, TEXT_MAIN), a), ALIGN_LEFT,
-              home ? L(S_SETTINGS) : c->name);
+    text_draw(SCREEN_W * 0.5f + slide, TITLE_Y, 0.90f, 1, fade(THEME_INK(shown, text, TEXT_MAIN), a),
+              ALIGN_CENTER, home ? L(S_SETTINGS) : c->name);
 
     if (home) {
         const float x = 56.0f, y0 = 68.0f, w = 368.0f, h = 178.0f;
