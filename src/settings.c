@@ -727,6 +727,7 @@ int settings_update(const UiInput *in, float dt)
 
     Category *c = active_cat();
     int *sel = active_sel();
+    int about_page = S.focus && !S.subpage && S.cat == CAT_ABOUT;
     u32 p = in->pressed;
     int move = vertical(in, dt);
     u32 ok_btn = s_confirm_circle ? PSP_CTRL_CIRCLE : PSP_CTRL_CROSS;
@@ -752,7 +753,7 @@ int settings_update(const UiInput *in, float dt)
             sound_play(SND_SIDE_OUT);
             return SA_CLOSE;
         }
-    } else {
+    } else if (!about_page) {
         Item *it = &c->items[*sel];
         if (move && c->count > 0) {
             int next = (*sel + move + c->count) % c->count; /* gå runt i listan (issue #15) */
@@ -843,11 +844,20 @@ int settings_update(const UiInput *in, float dt)
             sound_play(SND_SIDE_OUT);
             return SA_CLOSE;
         }
+    } else {
+        if (p & back_btn) {
+            S.focus = 0;
+            S.confirm_item = -1;
+            sound_play(SND_BACK);
+        } else if (p & PSP_CTRL_TRIANGLE) {
+            sound_play(SND_SIDE_OUT);
+            return SA_CLOSE;
+        }
     }
 
     /* håll vald rad synlig */
     float target = 0;
-    if (S.focus == 1 && c->count) {
+    if (S.focus == 1 && !about_page && c->count) {
         float y = row_y(c, *sel, DETAIL_W - 24.0f);
         float visible = LIST_BOTTOM - LIST_TOP - ROW_H;
         if (y > visible)
@@ -1007,6 +1017,48 @@ static void draw_hints(const Theme *t, float a)
     text_draw(x, y + 4.5f, 0.56f, 0, label_col, ALIGN_LEFT, back);
 }
 
+static void draw_back_hint(const Theme *t, float a)
+{
+    const char *back = L(S_BACK);
+    float w = 13.0f + 5.0f + text_width(0.56f, 0, back);
+    float x = SCREEN_W - 16.0f - w, y = 257.0f;
+    u32 label_col = fade(THEME_INK(t, text, RGBA(218, 224, 235, 238)), a);
+    u32 dark_mark = fade(RGBA(18, 22, 30, 255), a);
+    theme_button(t, x + 6.5f, y, 6.5f, s_confirm_circle ? BTN_CROSS : BTN_CIRCLE, 0,
+                 fade(LIGHT, 0.96f * a), dark_mark);
+    text_draw(x + 18.0f, y + 4.5f, 0.56f, 0, label_col, ALIGN_LEFT, back);
+}
+
+static void draw_about_info(const Category *c, float x, float width, float a, const Theme *shown)
+{
+    int rows = (c->count + 1) / 2;
+    if (rows <= 0)
+        return;
+
+    const float content_top = LIST_TOP + 2.0f;
+    const float content_bottom = LIST_BOTTOM - 2.0f;
+    float row_h = (content_bottom - content_top) / rows;
+    float col_gap = 14.0f;
+    float col_w = (width - col_gap) * 0.5f;
+    float group_h = rows * row_h;
+    float start_y = content_top + (content_bottom - content_top - group_h) * 0.5f;
+
+    for (int i = 0; i < c->count; i++) {
+        int row = i / 2;
+        int col = i % 2;
+        const Item *it = &c->items[i];
+        float cell_x = x + col * (col_w + col_gap);
+        float cell_y = start_y + row * row_h;
+        float max_w = col_w - 8.0f;
+        float label_scale = text_fit(0.48f, 0.40f, 0, max_w, it->label);
+        float value_scale = text_fit(0.55f, 0.42f, 0, max_w, it->info);
+        u32 label_col = fade(THEME_INK(shown, text_dim, RGBA(168, 180, 198, 235)), a);
+        u32 value_col = fade(THEME_INK(shown, text, RGBA(238, 238, 242, 255)), a);
+        text_draw(cell_x + 4.0f, cell_y + 8.0f, label_scale, 0, label_col, ALIGN_LEFT, it->label);
+        text_draw(cell_x + 4.0f, cell_y + 21.0f, value_scale, 0, value_col, ALIGN_LEFT, it->info);
+    }
+}
+
 static void draw_item(const Item *it, int index, float y, int selected, const Theme *shown, float a,
                       float x, float width)
 {
@@ -1105,6 +1157,7 @@ void settings_draw(void)
     int cur_sel = *active_sel();
     float cur_scroll = S.subpage ? S.sub_scroll : S.scroll;
     const Theme *shown = shown_theme();
+    int about_page = S.focus && !S.subpage && S.cat == CAT_ABOUT;
     int home = !S.focus && !S.subpage;
     int def_theme = shown == theme_get(0);
     u32 card_bg = shown->ink ? COLOR_ALPHA(shown->ink->panel, (int)(242 * a))
@@ -1147,7 +1200,9 @@ void settings_draw(void)
 
         gfx_clip(panel_x + 2.0f, LIST_TOP - 2.0f, panel_w - 4.0f, LIST_BOTTOM - LIST_TOP + 4.0f);
         float top = LIST_TOP - cur_scroll;
-        if (c->desc) {
+        if (about_page) {
+            draw_about_info(c, row_x, row_w, a, shown);
+        } else if (c->desc) {
             int n = wrap_desc(c->desc, row_w);
             float bh = desc_box_h(c, row_w);
             float edge = clampf((top + bh - LIST_TOP) / (bh * 0.65f), 0.0f, 1.0f);
@@ -1164,7 +1219,7 @@ void settings_draw(void)
                               desc_col, ALIGN_LEFT, s_desc[l]);
             }
         }
-        for (int i = 0; i < c->count; i++) {
+        for (int i = 0; !about_page && i < c->count; i++) {
             float y = top + row_y(c, i, row_w);
             if (y < LIST_TOP - ROW_H || y > LIST_BOTTOM)
                 continue;
@@ -1188,7 +1243,10 @@ void settings_draw(void)
     }
 
     /* Figma: inställningarna har ingen dockad fotlist, bara fria knapptips */
-    draw_hints(shown, a);
+    if (about_page)
+        draw_back_hint(shown, a);
+    else
+        draw_hints(shown, a);
 
     if (S.toast_time > 0) {
         float ta = clampf(S.toast_time / 0.4f, 0.0f, 1.0f);

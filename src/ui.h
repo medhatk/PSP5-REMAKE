@@ -32,6 +32,7 @@ typedef struct {
     float intro;         /* 0→1 vid start */
     float launch;        /* <0 = inaktiv, annars 0→1 */
     int launch_confirm, launch_confirm_sel;
+    float launch_confirm_anim;
     int confirm_circle;  /* systeminställning: ○ bekräftar */
     int can_launch;      /* 0 = ARK saknas (t.ex. PPSSPP) */
 
@@ -194,7 +195,7 @@ void ui_draw_top_bar_for(int active_tab, int in_settings, float alpha, float ani
 void ui_draw_calm_backdrop(const Theme *t, float time, const float accent[3], int allow_wallpaper);
 /* Enhetlig dockad fotlist längs nederkanten som delas med inställningarna. */
 void ui_draw_footer_bar(float alpha);
-/* Förrenderade ikoner (tools/make_icons.ps1): kategorier 16 x 16, About/Control Center 24 x 24. */
+/* Förrenderade ikoner (tools/make_icons.ps1): kategorier 16 x 16, Control Center 24 x 24. */
 enum {
     UI_ICON_CAT_PSP5, UI_ICON_CAT_THEME, UI_ICON_CAT_PERF, UI_ICON_CAT_SYSTEM, UI_ICON_CAT_PLUGINS,
     UI_ICON_CAT_POWER, UI_ICON_CAT_ABOUT, UI_ICON_CC_USB, UI_ICON_CC_GEAR,
