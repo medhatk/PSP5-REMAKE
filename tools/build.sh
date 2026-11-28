@@ -3,7 +3,7 @@
 # Bygger launchern i WSL och lägger resultatet i dist/PSP/GAME/PSP5 (ARK-5-versionen)
 # eller dist-ark4/PSP/GAME/PSP5 (ARK-4-versionen, "ark4").
 # Båda fungerar också på PSP Go – psp5 känner själv av internminnet (ef0:).
-# Från Windows:  wsl -d pspdev -- bash /mnt/c/path/to/psp5/tools/build.sh [ark4|test|clean]
+# Från Windows (this checkout):  wsl -d Ubuntu-24.04 -- bash /mnt/d/psp5_enhance/tools/build.sh [ark4|test|clean]
 set -e
 . /etc/profile.d/pspdev.sh
 cd "$(dirname "$0")/.."

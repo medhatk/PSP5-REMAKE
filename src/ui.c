@@ -5424,77 +5424,68 @@ static void draw_launch_confirm(Ui *ui)
 {
     const Theme *th = theme_cur();
     float a = smooth(ui->launch_confirm_anim);
-    float scale = lerpf(0.90f, 1.0f, a);
-    const float w = 320.0f * scale, h = 174.0f * scale;
+    float scale = lerpf(0.92f, 1.0f, a);
+    const float w = 300.0f * scale, h = 160.0f * scale;
     const float x = (SCREEN_W - w) * 0.5f;
-    const float y = (SCREEN_H - h) * 0.5f + (1.0f - a) * 6.0f;
+    const float y = (SCREEN_H - h) * 0.5f + (1.0f - a) * 5.0f;
     const float cx = SCREEN_W * 0.5f;
-    u32 panel = th->ink ? COLOR_ALPHA(th->ink->panel, (int)(226 * a)) : RGBA(20, 25, 35, (int)(226 * a));
+    u32 panel = th->ink ? COLOR_ALPHA(th->ink->panel, (int)(238 * a)) : RGBA(20, 25, 35, (int)(238 * a));
     u32 main_text = THEME_INK(th, text, TEXT_MAIN);
     u32 accent = theme_toggle_on(th);
 
     popup_dim(a);
-    gfx_glow(x, y + 3.0f * scale, w, h, 12.0f * scale, RGBA(0, 0, 0, (int)(120 * a)));
-    gfx_glow(x + 14.0f * scale, y + 8.0f * scale, w - 28.0f * scale, h - 16.0f * scale,
-             16.0f * scale, COLOR_ALPHA(accent, (int)(30 * a)));
-    gfx_round_rect(x, y, w, h, 22.0f, panel);
+    gfx_glow(x, y + 3.0f * scale, w, h, 10.0f * scale, RGBA(0, 0, 0, (int)(110 * a)));
+    gfx_round_rect(x, y, w, h, 18.0f * scale, panel);
 
-    /* LiveArea-like header: selected game's artwork, bubble icon, and name. */
-    float hx = x + 12.0f * scale, hy = y + 10.0f * scale;
-    float hw = w - 24.0f * scale, hh = 57.0f * scale;
-    gfx_round_rect(hx, hy, hw, hh, 12.0f * scale,
-                   th->ink ? COLOR_ALPHA(th->ink->panel_alt, (int)(230 * a)) : RGBA(30, 36, 48, (int)(220 * a)));
+    /* The selected game's cover fills the card behind its icon and launch controls. */
+    float art_x = x + 4.0f * scale, art_y = y + 4.0f * scale;
+    float art_w = w - 8.0f * scale, art_h = h - 8.0f * scale;
     if (ui->bg_cur) {
-        gfx_clip(hx + 2.0f * scale, hy + 2.0f * scale, hw - 4.0f * scale, hh - 4.0f * scale);
-        gfx_tex(ui->bg_cur, hx + 2.0f * scale, hy + 2.0f * scale, hw - 4.0f * scale, hh - 4.0f * scale,
-                RGBA(255, 255, 255, (int)(145 * a)));
-        gfx_rect(hx + 2.0f * scale, hy + 2.0f * scale, hw - 4.0f * scale, hh - 4.0f * scale,
-                 RGBA(9, 12, 20, (int)(125 * a)));
+        gfx_clip(art_x, art_y, art_w, art_h);
+        gfx_tex(ui->bg_cur, art_x, art_y, art_w, art_h, RGBA(255, 255, 255, (int)(255 * a)));
+        gfx_rect(art_x, art_y, art_w, art_h, RGBA(8, 11, 19, (int)(112 * a)));
         gfx_clip_reset();
     }
 
     int idx = ui_selected(ui);
     IconSlot *slot = loader_icon(idx);
-    float icon_w = 58.0f * scale, icon_h = 32.0f * scale;
-    float icon_x = hx + 12.0f * scale, icon_y = hy + (hh - icon_h) * 0.5f;
+    float icon_w = 78.0f * scale, icon_h = 43.0f * scale;
+    float icon_x = cx - icon_w * 0.5f, icon_y = y + 14.0f * scale;
     if (slot && slot->state == SLOT_READY && slot->tex) {
-        gfx_round_rect(icon_x - 2.0f * scale, icon_y - 2.0f * scale,
-                       icon_w + 4.0f * scale, icon_h + 4.0f * scale, 6.0f * scale,
-                       COLOR_ALPHA(accent, (int)(70 * a)));
+        gfx_round_rect(icon_x - 3.0f * scale, icon_y - 3.0f * scale,
+                       icon_w + 6.0f * scale, icon_h + 6.0f * scale, 8.0f * scale,
+                       RGBA(8, 11, 19, (int)(130 * a)));
         gfx_tex(slot->tex, icon_x, icon_y, icon_w, icon_h, RGBA(255, 255, 255, (int)(255 * a)));
     } else {
-        float badge_x = icon_x + icon_w * 0.5f;
-        float badge_y = icon_y + icon_h * 0.5f;
-        gfx_circle(badge_x, badge_y, 15.0f * scale, COLOR_ALPHA(accent, (int)(34 * a)));
-        gfx_circle(badge_x, badge_y, 11.0f * scale, COLOR_ALPHA(accent, (int)(180 * a)));
-        text_draw(badge_x, badge_y + 4.0f * scale, 0.66f * scale, 1,
+        gfx_circle(cx, icon_y + icon_h * 0.5f, 20.0f * scale, COLOR_ALPHA(accent, (int)(48 * a)));
+        text_draw(cx, icon_y + icon_h * 0.5f + 5.0f * scale, 0.72f * scale, 1,
                   with_alpha(THEME_INK(th, pill_ink, DARK), a), ALIGN_CENTER, "?");
     }
     if (idx >= 0) {
         char item_name[96] = "";
-        float tx = hx + 83.0f * scale;
-        float max_name_w = hw - 96.0f * scale;
-        text_ellipsis(item_name, sizeof(item_name), ui->list->items[idx].title, 0.55f * scale, max_name_w);
-        float name_scale = text_fit(0.55f * scale, 0.42f * scale, 1, max_name_w, item_name);
-        text_draw(tx, hy + 31.0f * scale, name_scale, 1, with_alpha(main_text, a), ALIGN_LEFT, item_name);
+        float max_name_w = w - 28.0f * scale;
+        text_ellipsis(item_name, sizeof(item_name), ui->list->items[idx].title, 0.60f * scale, max_name_w);
+        float name_scale = text_fit(0.60f * scale, 0.46f * scale, 1, max_name_w, item_name);
+        text_draw(cx, y + 76.0f * scale, name_scale, 1, with_alpha(main_text, a), ALIGN_CENTER, item_name);
     }
 
-    text_draw(cx, y + 87.0f * scale, 0.62f * scale, 1, with_alpha(main_text, a), ALIGN_CENTER,
+    text_draw(cx, y + 96.0f * scale, 0.52f * scale, 0, with_alpha(main_text, a), ALIGN_CENTER,
               L(S_LAUNCH_CONFIRM));
 
     const char *labels[2] = { L(S_PLAY), L(S_UMD_VIDEO_CANCEL) };
     const u32 semantic[2] = { POPUP_SUCCESS, POPUP_DANGER };
     const u32 selected_fill[2] = { RGBA(24, 130, 74, 255), RGBA(192, 40, 40, 255) };
-    const float bw = 128.0f * scale, bh = 34.0f * scale, gap = 12.0f * scale;
+    const float bw = 112.0f * scale, bh = 30.0f * scale, gap = 10.0f * scale;
     const float bx[2] = { cx - gap * 0.5f - bw, cx + gap * 0.5f };
-    const float by = y + 124.0f * scale;
+    const float by = y + 116.0f * scale;
     for (int i = 0; i < 2; i++) {
         int selected = i == ui->launch_confirm_sel;
-        u32 fill = selected ? COLOR_ALPHA(selected_fill[i], (int)(255 * a)) : COLOR_ALPHA(semantic[i], (int)(28 * a));
+        u32 fill = selected ? COLOR_ALPHA(selected_fill[i], (int)(255 * a)) : COLOR_ALPHA(semantic[i], (int)(82 * a));
         u32 label = with_alpha(selected ? RGBA(255, 255, 255, 255) : semantic[i], a);
-        gfx_round_rect(bx[i], by, bw, bh, 9.0f * scale, fill);
-        text_draw(bx[i] + bw * 0.5f, by + 22.5f * scale, 0.54f * scale, 1, label, ALIGN_CENTER, labels[i]);
+        gfx_round_rect(bx[i], by, bw, bh, 10.0f * scale, fill);
+        text_draw(bx[i] + bw * 0.5f, by + 20.5f * scale, 0.52f * scale, 1, label, ALIGN_CENTER, labels[i]);
     }
+    gfx_frame(x, y, w, h, 1.0f * scale, COLOR_ALPHA(RGBA(238, 242, 250, 255), (int)(105 * a)));
 }
 
 void ui_draw(Ui *ui)
