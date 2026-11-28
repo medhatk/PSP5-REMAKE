@@ -147,8 +147,10 @@ void sys_init(const char *self_path)
     snprintf(s_ark_dir, sizeof(s_ark_dir), "%s/PSP/SAVEDATA/ARK_01234/", g_root);
     /* ARK:s funktioner finns bara med CFW – inte i t.ex. PPSSPP */
     if (launch_supported()) {
-        int major = sctrlSEGetVersion();
-        s_ark = major == 4 ? 4 : 5; /* ARK-4 ger 4, ARK-5 ger 5 */
+        /* Older ARK-4 releases pack the major version into the high byte. */
+        unsigned int version = (unsigned int)sctrlSEGetVersion();
+        int major = version > 0xFF ? (int)(version >> 24) : (int)version;
+        s_ark = major == 4 ? 4 : 5;
         ark_version_text(major, sctrlHENGetVersion(), sctrlHENGetMinorVersion(), s_ark_full, sizeof(s_ark_full));
         s_model = kuKernelGetModel();
         s_ms_is_ef = sctrlKernelMsIsEf() == 1;
