@@ -5673,6 +5673,10 @@ void ui_draw_standby(Ui *ui)
     int cur = music_current(), mstate = music_state();
     const Track *tr = cur >= 0 ? music_track(cur) : NULL;
     int has_music = tr && mstate != MUSIC_STOPPED;
+    const float music_card_w = 224.0f, music_card_h = 184.0f;
+    const float music_card_x = SCREEN_W - 16.0f - music_card_w;
+    const float music_card_y = 40.0f;
+    const float clock_center_x = has_music ? (MARGIN + music_card_x - 16.0f) * 0.5f : SCREEN_W * 0.5f;
 
     /* [medhatk] Large centered digital clock (with blinking colon) + date; shifts slightly up when music card is shown */
     ScePspDateTime now;
@@ -5698,8 +5702,8 @@ void ui_draw_standby(Ui *ui)
         float mw = text_width(clk_sz, 0, mm);
         float aw = is_12h ? text_width(ampm_sz, 0, ampm) : 0.0f;
         float total_w = hw + cw + mw + (is_12h ? (ampm_gap + aw) : 0.0f);
-        float tx = SCREEN_W * 0.5f - total_w * 0.5f;
-        float cy = has_music ? 60.0f : 96.0f;
+        float tx = clock_center_x - total_w * 0.5f;
+        float cy = has_music ? 132.0f : 96.0f;
 
         text_draw(tx, cy, clk_sz, 0, clk_col, ALIGN_LEFT, hh);
         text_draw(tx + hw, cy, clk_sz, 0, with_alpha(clk_col, (now.second & 1) ? 0.45f : 1.0f), ALIGN_LEFT, ":");
@@ -5708,15 +5712,15 @@ void ui_draw_standby(Ui *ui)
             text_draw(tx + hw + cw + mw + ampm_gap, cy, ampm_sz, 0, with_alpha(clk_col, 0.80f), ALIGN_LEFT, ampm);
 
         snprintf(date, sizeof(date), "%02d/%02d/%04d", now.day, now.month, now.year);
-        text_draw(SCREEN_W * 0.5f, cy + 21.0f, 0.60f, 0, dim_col, ALIGN_CENTER, date);
+        text_draw(clock_center_x, cy + 21.0f, 0.60f, 0, dim_col, ALIGN_CENTER, date);
     }
 
-    /* [medhatk] Compact launcher-style Now Playing card (168x140) centered under the clock when playing/paused */
+    /* [medhatk] Now Playing card on the right, leaving the clock and date a clear column on the left. */
     u32 card_top, card_bot;
     cc_colors(&card_top, &card_bot);
     if (has_music) {
-        const float pw = 168.0f, ph = 140.0f;
-        const float px = (SCREEN_W - pw) * 0.5f, py = 94.0f;
+        const float pw = music_card_w, ph = music_card_h;
+        const float px = music_card_x, py = music_card_y;
         u32 border = th->ink      ? COLOR_ALPHA(th->ink->border, 235)
                    : g_theme == 0 ? RGBA(44, 55, 74, 210)
                                   : with_alpha(th->accent, 0.35f);
@@ -5727,15 +5731,15 @@ void ui_draw_standby(Ui *ui)
         gfx_round_rect(px, py, pw, ph, 10.0f, border);
         gfx_round_rect(px + 1.0f, py + 1.0f, pw - 2.0f, ph - 2.0f, 9.2f, panel_bg);
 
-        /* [medhatk] 44x44 album cover thumbnail with note-icon fallback */
-        float as = 44.0f, ax = px + (pw - as) * 0.5f, ay = py + 9.0f;
+        /* [medhatk] Larger album cover thumbnail with note-icon fallback */
+        float as = 92.0f, ax = px + (pw - as) * 0.5f, ay = py + 9.0f;
         unsigned h = (unsigned)cur * 2654435761u;
         int r0 = 60 + (h >> 8) % 120, g0 = 60 + (h >> 16) % 110, b0 = 90 + (h >> 24) % 140;
         gfx_glow(ax, ay + 2.0f, as, as, 6.0f, RGBA(0, 0, 0, 110));
         gfx_round_rect(ax, ay, as, as, 7.0f, RGBA(r0, g0, b0, 255));
         gfx_gradient_v(ax + 3.0f, ay + as * 0.5f, as - 6.0f, as * 0.5f - 3.0f,
                        RGBA(0, 0, 0, 0), RGBA(0, 0, 0, 65));
-        draw_note(ax + as * 0.5f, ay + as * 0.5f, 20.0f, RGBA(255, 255, 255, 230));
+        draw_note(ax + as * 0.5f, ay + as * 0.5f, 32.0f, RGBA(255, 255, 255, 230));
         if (ui->cover && ui->cover_for == cur)
             gfx_tex(ui->cover, ax, ay, as, as, RGBA(255, 255, 255, (int)(255 * smooth(ui->cover_fade))));
 
