@@ -2139,8 +2139,8 @@ static void update_search(Ui *ui, const UiInput *in, float dt)
                 if (ui->can_launch) {
                     ui->search_launch_idx = matches[ui->search_sel];
                     ui->launch_confirm = 1;
-                    ui->launch_confirm_sel = 1; /* default to Cancel */
                     ui->launch_confirm_anim = 0;
+                    ui->still = BG_DELAY; /* load this game's cover immediately for the LiveArea card */
                     sound_play(SND_OPEN);
                 } else {
                     ui_toast(ui, L(S_NO_ARK));
@@ -2561,14 +2561,12 @@ int ui_update(Ui *ui, const UiInput *in, float dt)
     if (ui->video_player)
         return UI_NONE; /* playback controls are consumed inside the active GU frame */
     if (ui->launch_confirm) {
-        ui->launch_confirm_anim = clampf(ui->launch_confirm_anim + dt * 9.0f, 0.0f, 1.0f);
-        int move = step_input(ui, in, dt, 0);
-        if (move) {
-            ui->launch_confirm_sel = (ui->launch_confirm_sel + (move > 0 ? 1 : -1) + 2) % 2;
-            sound_play(SND_MOVE);
-        }
-        u32 confirm = ui->confirm_circle ? PSP_CTRL_CIRCLE : PSP_CTRL_CROSS;
-        u32 cancel = ui->confirm_circle ? PSP_CTRL_CROSS : PSP_CTRL_CIRCLE;
+        ui->launch_confirm_anim = clampf(ui->launch_confirm_anim + dt * 7.5f, 0.0f, 1.0f);
+        /* Keep the async background queue moving while the modal owns the controls. */
+        ui->still += dt;
+        update_background(ui, dt);
+        u32 confirm = PSP_CTRL_CROSS;
+        u32 cancel = PSP_CTRL_CIRCLE;
         if (in->pressed & cancel) {
             ui->launch_confirm = 0;
             if (ui->tab == TAB_SEARCH)
@@ -2576,13 +2574,7 @@ int ui_update(Ui *ui, const UiInput *in, float dt)
             sound_play(SND_BACK);
         } else if (in->pressed & (confirm | PSP_CTRL_START)) {
             ui->launch_confirm = 0;
-            if (ui->launch_confirm_sel == 0) {
-                launch_selected_game(ui);
-            } else {
-                if (ui->tab == TAB_SEARCH)
-                    ui->search_launch_idx = -1;
-                sound_play(SND_BACK);
-            }
+            launch_selected_game(ui);
         }
         return UI_NONE; /* the confirmation dialog consumes every other control */
     }
@@ -2799,8 +2791,8 @@ int ui_update(Ui *ui, const UiInput *in, float dt)
         } else if (ui_selected(ui) >= 0) {
             if (ui->can_launch) {
                 ui->launch_confirm = 1;
-                ui->launch_confirm_sel = 1; /* default to Cancel */
                 ui->launch_confirm_anim = 0;
+                ui->still = BG_DELAY; /* load this game's cover immediately for the LiveArea card */
                 sound_play(SND_OPEN);
             } else {
                 ui_toast(ui, L(S_NO_ARK));
@@ -5435,19 +5427,22 @@ static void draw_launch_confirm(Ui *ui)
 
     popup_dim(a);
     gfx_glow(x, y + 3.0f * scale, w, h, 10.0f * scale, RGBA(0, 0, 0, (int)(110 * a)));
-    gfx_round_rect(x, y, w, h, 18.0f * scale, panel);
+    gfx_round_rect(x, y, w, h, 18.0f * scale,
+                   COLOR_ALPHA(RGBA(238, 242, 250, 255), (int)(100 * a)));
+    gfx_round_rect(x + scale, y + scale, w - 2.0f * scale, h - 2.0f * scale,
+                   17.0f * scale, panel);
 
     /* The selected game's cover fills the card behind its icon and launch controls. */
-    float art_x = x + 4.0f * scale, art_y = y + 4.0f * scale;
-    float art_w = w - 8.0f * scale, art_h = h - 8.0f * scale;
-    if (ui->bg_cur) {
+    float art_x = x + 10.0f * scale, art_y = y + 8.0f * scale;
+    float art_w = w - 20.0f * scale, art_h = h - 16.0f * scale;
+    int idx = ui_selected(ui);
+    if (ui->bg_cur && ui->bg_index == idx) {
         gfx_clip(art_x, art_y, art_w, art_h);
         gfx_tex(ui->bg_cur, art_x, art_y, art_w, art_h, RGBA(255, 255, 255, (int)(255 * a)));
         gfx_rect(art_x, art_y, art_w, art_h, RGBA(8, 11, 19, (int)(112 * a)));
         gfx_clip_reset();
     }
 
-    int idx = ui_selected(ui);
     IconSlot *slot = loader_icon(idx);
     float icon_w = 78.0f * scale, icon_h = 43.0f * scale;
     float icon_x = cx - icon_w * 0.5f, icon_y = y + 14.0f * scale;
@@ -5472,20 +5467,19 @@ static void draw_launch_confirm(Ui *ui)
     text_draw(cx, y + 96.0f * scale, 0.52f * scale, 0, with_alpha(main_text, a), ALIGN_CENTER,
               L(S_LAUNCH_CONFIRM));
 
-    const char *labels[2] = { L(S_PLAY), L(S_UMD_VIDEO_CANCEL) };
-    const u32 semantic[2] = { POPUP_SUCCESS, POPUP_DANGER };
-    const u32 selected_fill[2] = { RGBA(24, 130, 74, 255), RGBA(192, 40, 40, 255) };
-    const float bw = 112.0f * scale, bh = 30.0f * scale, gap = 10.0f * scale;
-    const float bx[2] = { cx - gap * 0.5f - bw, cx + gap * 0.5f };
-    const float by = y + 116.0f * scale;
-    for (int i = 0; i < 2; i++) {
-        int selected = i == ui->launch_confirm_sel;
-        u32 fill = selected ? COLOR_ALPHA(selected_fill[i], (int)(255 * a)) : COLOR_ALPHA(semantic[i], (int)(82 * a));
-        u32 label = with_alpha(selected ? RGBA(255, 255, 255, 255) : semantic[i], a);
-        gfx_round_rect(bx[i], by, bw, bh, 10.0f * scale, fill);
-        text_draw(bx[i] + bw * 0.5f, by + 20.5f * scale, 0.52f * scale, 1, label, ALIGN_CENTER, labels[i]);
-    }
-    gfx_frame(x, y, w, h, 1.0f * scale, COLOR_ALPHA(RGBA(238, 242, 250, 255), (int)(105 * a)));
+    const float bw = 88.0f * scale, bh = 25.0f * scale;
+    const float bx = cx - bw * 0.5f, by = y + 111.0f * scale;
+    gfx_round_rect(bx, by, bw, bh, 9.0f * scale,
+                   COLOR_ALPHA(RGBA(24, 130, 74, 255), (int)(255 * a)));
+    theme_button(th, cx - 17.0f * scale, by + bh * 0.5f, 4.5f * scale, BTN_CROSS, 0,
+                 with_alpha(LIGHT, a), with_alpha(DARK, a));
+    text_draw(cx + 7.0f * scale, by + 17.5f * scale, 0.48f * scale, 1,
+              with_alpha(RGBA(255, 255, 255, 255), a), ALIGN_CENTER, L(S_PLAY));
+
+    theme_button(th, x + 17.0f * scale, y + 146.0f * scale, 5.0f * scale, BTN_CIRCLE, 0,
+                 with_alpha(LIGHT, a), with_alpha(DARK, a));
+    text_draw(x + 28.0f * scale, y + 149.5f * scale, 0.44f * scale, 0,
+              with_alpha(main_text, a), ALIGN_LEFT, L(S_BACK));
 }
 
 void ui_draw(Ui *ui)
