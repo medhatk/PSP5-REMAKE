@@ -33,6 +33,21 @@ static volatile int s_cov_done;
 static Texture *volatile s_cov_tex;
 static volatile int s_cov_index = -1;
 
+/* Sliding-window LRU pool for music browser covers (album/folder grid + track rows) */
+#define COVER_POOL_CAP 24
+typedef struct {
+    int track;
+    int gen;
+    u32 epoch;
+    u32 last_used;
+    u32 fade_stamp;
+    volatile int state;
+    Texture *tex;
+    float shown;
+} CoverSlot;
+static CoverSlot s_cov_pool[COVER_POOL_CAP];
+static volatile u32 s_cov_pool_epoch = 1;
+
 static int load_icon_near(int range)
 {
     const LoaderView *v = s_view; /* en ögonblicksbild – fliken kan bytas under tiden */
@@ -84,16 +99,60 @@ static int load_cover(void)
     const Track *t = want >= 0 ? music_track(want) : NULL;
     if (!t)
         return 0;
-    s_cov_tex = art_load_cover(t->path, t->album);
+    s_cov_tex = art_load_cover(t->path, t->has_album_tag ? t->album : "");
     s_cov_index = want;
     s_cov_done = 1;
+    return 1;
+}
+
+static int load_cover_pool(void)
+{
+    int best = -1;
+    u32 best_used = 0;
+    for (int i = 0; i < COVER_POOL_CAP; i++) {
+        if (s_cov_pool[i].state == SLOT_QUEUED) {
+            if (best < 0 || s_cov_pool[i].last_used > best_used) {
+                best = i;
+                best_used = s_cov_pool[i].last_used;
+            }
+        }
+    }
+    if (best < 0)
+        return 0;
+    CoverSlot *s = &s_cov_pool[best];
+    __sync_synchronize();
+    int track = s->track;
+    int gen = s->gen;
+    u32 ep = s->epoch;
+    s->state = SLOT_LOADING;
+    __sync_synchronize();
+
+    if (ep != s_cov_pool_epoch || s_quit || gen != music_generation()) {
+        s->tex = NULL;
+        __sync_synchronize();
+        s->state = SLOT_EMPTY;
+        return 1;
+    }
+    const Track *t = track >= 0 ? music_track(track) : NULL;
+    Texture *tex = t ? art_load_cover(t->path, t->has_album_tag ? t->album : "") : NULL;
+    if (ep != s_cov_pool_epoch || s_quit || gen != music_generation()) {
+        tex_free(tex);
+        s->tex = NULL;
+        __sync_synchronize();
+        s->state = SLOT_EMPTY;
+        return 1;
+    }
+    s->tex = tex;
+    s->shown = 0.0f;
+    __sync_synchronize();
+    s->state = tex ? SLOT_READY : SLOT_MISSING;
     return 1;
 }
 
 static int loader_thread(SceSize args, void *argp)
 {
     while (!s_quit) {
-        if (load_icon_near(NEAR_RANGE) || load_bg() || load_cover() || load_icon_near(LOAD_RANGE))
+        if (load_icon_near(NEAR_RANGE) || load_bg() || load_cover() || load_cover_pool() || load_icon_near(LOAD_RANGE))
             continue;
         sceKernelDelayThread(8 * 1000);
     }
@@ -113,6 +172,8 @@ void loader_start(const EntryList *list)
     s_cov_want = s_cov_index = -1;
     s_cov_done = 0;
     s_cov_tex = NULL;
+    memset(s_cov_pool, 0, sizeof(s_cov_pool));
+    s_cov_pool_epoch++;
     s_bg_done = 0;
     s_bg_tex = s_bg_logo = NULL;
     /* lägre prioritet (högre siffra) än huvudtråden så att animationerna går först */
@@ -148,6 +209,9 @@ void loader_stop(void)
         tex_free(s_cov_tex);
     s_cov_tex = NULL;
     s_cov_done = 0;
+    for (int i = 0; i < COVER_POOL_CAP; i++)
+        tex_free(s_cov_pool[i].tex);
+    memset(s_cov_pool, 0, sizeof(s_cov_pool));
 }
 
 void loader_set_view(const LoaderView *view)
@@ -222,4 +286,76 @@ int loader_take_cover(int *track, Texture **tex)
         s_cov_want = -1;
     s_cov_done = 0;
     return 1;
+}
+
+Texture *loader_cover_get(int track, int gen, u32 stamp, float dt, float *shown_out)
+{
+    if (shown_out)
+        *shown_out = 0.0f;
+    if (track < 0 || s_thread < 0)
+        return NULL;
+    u32 ep = s_cov_pool_epoch;
+    for (int i = 0; i < COVER_POOL_CAP; i++) {
+        CoverSlot *s = &s_cov_pool[i];
+        if (s->state != SLOT_EMPTY && s->epoch == ep && s->track == track && s->gen == gen) {
+            s->last_used = stamp;
+            if (s->state == SLOT_READY && s->tex) {
+                if (dt > 0.0f && s->fade_stamp != stamp) {
+                    s->fade_stamp = stamp;
+                    s->shown += dt * 6.0f;
+                    if (s->shown > 1.0f)
+                        s->shown = 1.0f;
+                }
+                if (shown_out)
+                    *shown_out = s->shown;
+                return s->tex;
+            }
+            return NULL;
+        }
+    }
+    int victim = -1;
+    for (int i = 0; i < COVER_POOL_CAP; i++) {
+        if (s_cov_pool[i].state == SLOT_EMPTY) {
+            victim = i;
+            break;
+        }
+    }
+    if (victim < 0) {
+        u32 oldest = 0xFFFFFFFFu;
+        for (int i = 0; i < COVER_POOL_CAP; i++) {
+            int st = s_cov_pool[i].state;
+            if ((st == SLOT_READY || st == SLOT_MISSING) && s_cov_pool[i].last_used <= oldest) {
+                oldest = s_cov_pool[i].last_used;
+                victim = i;
+            }
+        }
+    }
+    if (victim < 0)
+        return NULL;
+    CoverSlot *v = &s_cov_pool[victim];
+    tex_free(v->tex);
+    v->tex = NULL;
+    v->track = track;
+    v->gen = gen;
+    v->epoch = ep;
+    v->last_used = stamp;
+    v->fade_stamp = stamp;
+    v->shown = 0.0f;
+    __sync_synchronize();
+    v->state = SLOT_QUEUED;
+    return NULL;
+}
+
+void loader_cover_clear(void)
+{
+    s_cov_pool_epoch++;
+    __sync_synchronize();
+    for (int i = 0; i < COVER_POOL_CAP; i++) {
+        int st = s_cov_pool[i].state;
+        if (st == SLOT_READY || st == SLOT_MISSING) {
+            tex_free(s_cov_pool[i].tex);
+            s_cov_pool[i].tex = NULL;
+            s_cov_pool[i].state = SLOT_EMPTY;
+        }
+    }
 }

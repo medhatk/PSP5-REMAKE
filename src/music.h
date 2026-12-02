@@ -13,6 +13,7 @@ typedef struct {
     char title[96];  /* ID3-/M4A-titel, annars filnamnet utan .mp3/.m4a */
     char artist[64]; /* ID3-/M4A-artist, annars "" */
     char album[64];  /* ID3-/M4A-album, annars mappnamnet ("" i ms0:/MUSIC) */
+    u8 has_album_tag; /* 1 if album came from an ID3/M4A tag rather than folder fallback */
 } Track;
 
 enum { MUSIC_STOPPED, MUSIC_PLAYING, MUSIC_PAUSED };

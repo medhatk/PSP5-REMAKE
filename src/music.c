@@ -451,6 +451,7 @@ static void add_track(const char *path, const char *name, const char *folder, un
     if (!it->t.title[0]) { /* filnamnet utan .mp3/.m4a */
         snprintf(it->t.title, sizeof(it->t.title), "%.*s", (int)strlen(name) - 4, name);
     }
+    it->t.has_album_tag = it->t.album[0] ? 1 : 0;
     if (!it->t.album[0] && folder)
         snprintf(it->t.album, sizeof(it->t.album), "%s", folder);
     s_scan_count++;
@@ -550,7 +551,8 @@ static void scan_library(void)
         qsort(s_scan_items, s_scan_count, sizeof(Item), cmp_items);
     int cjk = 0;
     for (int i = 0; i < s_scan_count && !cjk; i++)
-        cjk = needs_cjk(s_scan_items[i].t.title) || needs_cjk(s_scan_items[i].t.artist);
+        cjk = needs_cjk(s_scan_items[i].t.title) || needs_cjk(s_scan_items[i].t.artist)
+           || needs_cjk(s_scan_items[i].t.album) || needs_cjk(s_scan_items[i].t.path);
     s_cjk = cjk;
     s_items = s_scan_items; /* pekaren före antalet – UI:t läser antalet först */
     s_count = s_scan_count;

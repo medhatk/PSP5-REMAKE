@@ -5,7 +5,7 @@
 #include "gfx.h"
 #include "scan.h"
 
-enum { SLOT_EMPTY, SLOT_LOADING, SLOT_READY, SLOT_MISSING };
+enum { SLOT_EMPTY, SLOT_LOADING, SLOT_READY, SLOT_MISSING, SLOT_QUEUED };
 
 typedef struct {
     volatile int state;
@@ -42,5 +42,10 @@ int loader_take_bg(int *list_index, Texture **tex, Texture **logo);
  * (tar över ägarskapet, *tex kan vara NULL om låten saknar omslag). */
 void loader_request_cover(int track);
 int loader_take_cover(int *track, Texture **tex);
+
+/* Sliding-window LRU pool for music list & album/folder cover grid thumbnails.
+ * Returns ready texture (and fade progress [0..1] in *shown_out) or NULL while loading/missing. */
+Texture *loader_cover_get(int track, int gen, u32 stamp, float dt, float *shown_out);
+void loader_cover_clear(void);
 
 #endif
