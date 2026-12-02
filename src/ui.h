@@ -73,6 +73,10 @@ typedef struct {
     float album_scroll;
     int album_target;
     u32 music_cover_stamp;
+    int music_panel_focus; /* 0 = grid/list, 1 = Now Playing card */
+    int music_panel_guard; /* wait until RIGHT/LEFT released after entering panel */
+    int music_step_dir;    /* -1 / +1 highlight for prev/next transport button */
+    float music_step_time;
     int seek_dir;        /* ← / → som hålls i musikfliken: -1/1, 0 = ingen */
     int seeking;         /* hållen länge nog: spolar i stället för att byta låt */
     float seek_held, seek_pos;

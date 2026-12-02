@@ -640,10 +640,13 @@ static void switch_tab(Ui *ui, int tab)
     ui->still = 0;
     ui->label_for = -999;
     ui->seek_dir = ui->seeking = 0; /* en hållen pil gäller bara i musikfliken */
+    ui->music_panel_focus = 0;
+    ui->music_panel_guard = 0;
+    ui->music_step_time = 0.0f;
     ui->pic_viewing = 0;
     ui->vid_viewing = 0;
     ui->search_launch_idx = -1;
-    if (ui->tab == TAB_MUSIC && tab != TAB_MUSIC)
+    if (ui->tab_prev == TAB_MUSIC && tab != TAB_MUSIC)
         loader_cover_clear();
     if (tab < TAB_MUSIC) /* musik- och bildflikarna har inga spelkort – låt ikonerna ligga kvar */
         loader_set_view(view(ui));
@@ -1519,38 +1522,72 @@ static void update_music(Ui *ui, const UiInput *in, float dt)
         ui->album_sel = 0;
     int vcount = music_view_count(ui);
     if (ui->music_sel < 0 || ui->music_sel >= vcount)
-        ui->music_sel = vcount > 0 ? 0 : 0;
+        ui->music_sel = 0;
 
-    if (ui->music_view) {
+    if (ui->music_step_time > 0.0f)
+        ui->music_step_time -= dt;
+    if (ui->music_panel_guard && !(in->held & (PSP_CTRL_LEFT | PSP_CTRL_RIGHT)))
+        ui->music_panel_guard = 0;
+    if (!n)
+        ui->music_panel_focus = 0;
+
+    int playing = music_current() >= 0 && music_state() != MUSIC_STOPPED;
+
+    if (ui->music_panel_focus) {
+        if (ui->intro >= 1 && !ui->music_panel_guard && !playing && (in->pressed & PSP_CTRL_LEFT)) {
+            ui->music_panel_focus = 0;
+            ui->repeat_dir = -1;
+            ui->repeat_held = 0.01f;
+            sound_play(SND_MOVE);
+            return;
+        }
+    } else if (ui->music_view) {
         int total = s_ngrp + 1;
         int move = step_input(ui, in, dt, 1);
         if (move && total > 0) {
-            int next = ui->album_sel;
-            if (move == -1 || move == 1) {
-                next = step_wrap(ui, ui->album_sel, move, total);
-            } else {
-                int cand = ui->album_sel + (move < 0 ? -MGRID_COLS : MGRID_COLS);
-                if (cand >= 0 && cand < total) {
-                    next = cand;
-                } else if (move > 0 && ui->album_sel / MGRID_COLS < (total - 1) / MGRID_COLS) {
-                    next = total - 1;
+            int col = ui->album_sel % MGRID_COLS;
+            if (move == 1 && n > 0 && (col == MGRID_COLS - 1 || ui->album_sel == total - 1)) {
+                if (ui->repeat_held == 0.0f) {
+                    ui->music_panel_focus = 1;
+                    ui->music_panel_guard = 1;
+                    ui->seek_dir = ui->seeking = 0;
+                    sound_play(SND_MOVE);
                 }
-            }
-            if (next != ui->album_sel) {
-                ui->album_sel = next;
-                sound_play(SND_MOVE);
+            } else {
+                int next = ui->album_sel;
+                if (move == -1 || move == 1) {
+                    next = step_wrap(ui, ui->album_sel, move, total);
+                } else {
+                    int cand = ui->album_sel + (move < 0 ? -MGRID_COLS : MGRID_COLS);
+                    if (cand >= 0 && cand < total) {
+                        next = cand;
+                    } else if (move > 0 && ui->album_sel / MGRID_COLS < (total - 1) / MGRID_COLS) {
+                        next = total - 1;
+                    }
+                }
+                if (next != ui->album_sel) {
+                    ui->album_sel = next;
+                    sound_play(SND_MOVE);
+                }
             }
         }
     } else {
-        UiInput vert = *in; /* ← → ska inte upprepas när de hålls in i låtlistan */
-        vert.held &= ~(PSP_CTRL_LEFT | PSP_CTRL_RIGHT);
-        vert.lx = 128;
-        int move = step_input(ui, &vert, dt, 1) / 2;
-        if (move && vcount > 0) {
-            int next = step_wrap(ui, ui->music_sel, move, vcount);
-            if (next != ui->music_sel) {
-                ui->music_sel = next;
-                sound_play(SND_MOVE);
+        if (!playing && (in->pressed & PSP_CTRL_RIGHT) && n > 0) {
+            ui->music_panel_focus = 1;
+            ui->music_panel_guard = 1;
+            ui->seek_dir = ui->seeking = 0;
+            sound_play(SND_MOVE);
+        } else {
+            UiInput vert = *in; /* ← → ska inte upprepas när de hålls in i låtlistan */
+            vert.held &= ~(PSP_CTRL_LEFT | PSP_CTRL_RIGHT);
+            vert.lx = 128;
+            int move = step_input(ui, &vert, dt, 1) / 2;
+            if (move && vcount > 0) {
+                int next = step_wrap(ui, ui->music_sel, move, vcount);
+                if (next != ui->music_sel) {
+                    ui->music_sel = next;
+                    sound_play(SND_MOVE);
+                }
             }
         }
     }
@@ -1560,7 +1597,10 @@ static void update_music(Ui *ui, const UiInput *in, float dt)
 
     u32 back_btn = ui->confirm_circle ? PSP_CTRL_CROSS : PSP_CTRL_CIRCLE;
     if (in->pressed & back_btn) {
-        if (!ui->music_view) { /* låtlistan → album/mapprutnät */
+        if (ui->music_panel_focus) {
+            ui->music_panel_focus = 0;
+            ui->seek_dir = ui->seeking = 0;
+        } else if (!ui->music_view) { /* låtlistan → album/mapprutnät */
             ui->music_view = 1;
             ui->album_sel = ui->music_album;
             ui->seek_dir = ui->seeking = 0;
@@ -1574,7 +1614,7 @@ static void update_music(Ui *ui, const UiInput *in, float dt)
     if (!n)
         return;
 
-    if (in->pressed & PSP_CTRL_SELECT) {
+    if (!ui->music_panel_focus && (in->pressed & PSP_CTRL_SELECT)) {
         ui->music_group ^= 1;
         ensure_music_groups(ui->music_group);
         ui->music_album = 0;
@@ -1588,22 +1628,32 @@ static void update_music(Ui *ui, const UiInput *in, float dt)
     }
 
     if (in->pressed & PSP_CTRL_TRIANGLE) {
-        ui->music_view ^= 1;
-        if (ui->music_view) {
-            ui->album_sel = ui->music_album;
-            ui->seek_dir = ui->seeking = 0;
-            music_sync_grid_scroll(ui);
-        } else {
+        if (ui->music_panel_focus) {
+            ui->music_panel_focus = 0;
+            ui->music_view = 0;
             vcount = music_view_count(ui);
             if (ui->music_sel >= vcount)
                 ui->music_sel = 0;
+            ui->seek_dir = ui->seeking = 0;
+            sound_play(SND_CLOSE);
+        } else {
+            ui->music_view ^= 1;
+            if (ui->music_view) {
+                ui->album_sel = ui->music_album;
+                ui->seek_dir = ui->seeking = 0;
+                music_sync_grid_scroll(ui);
+            } else {
+                vcount = music_view_count(ui);
+                if (ui->music_sel >= vcount)
+                    ui->music_sel = 0;
+            }
+            sound_play(ui->music_view ? SND_OPEN : SND_CLOSE);
         }
-        sound_play(ui->music_view ? SND_OPEN : SND_CLOSE);
     }
 
-    int playing = music_current() >= 0 && music_state() != MUSIC_STOPPED;
-    /* ← → i låtlistan: kort tryck byter låt, håll för att spola */
-    int dir = !ui->music_view ? ((in->held & PSP_CTRL_RIGHT) ? 1 : (in->held & PSP_CTRL_LEFT) ? -1 : 0) : 0;
+    /* ← → i spelkortet eller låtlistan: kort tryck byter låt, håll för att spola */
+    int allow_transport = ui->music_panel_focus ? !ui->music_panel_guard : !ui->music_view;
+    int dir = allow_transport ? ((in->held & PSP_CTRL_RIGHT) ? 1 : (in->held & PSP_CTRL_LEFT) ? -1 : 0) : 0;
     if (ui->seek_show > 0)
         ui->seek_show -= dt;
     if (dir && playing) {
@@ -1631,6 +1681,8 @@ static void update_music(Ui *ui, const UiInput *in, float dt)
                 music_next();
             else
                 music_prev();
+            ui->music_step_dir = ui->seek_dir;
+            ui->music_step_time = 0.22f;
             sound_play(SND_MUSIC_ACT);
         }
         ui->seek_dir = 0;
@@ -1646,7 +1698,20 @@ static void update_music(Ui *ui, const UiInput *in, float dt)
 
     u32 confirm = ui->confirm_circle ? PSP_CTRL_CIRCLE : PSP_CTRL_CROSS;
     if (in->pressed & confirm) {
-        if (ui->music_view) { /* öppnar valt album/mapp (0 = alla låtar) */
+        if (ui->music_panel_focus) {
+            if (playing) {
+                music_toggle_pause();
+                sound_play(SND_MUSIC_ACT);
+            } else {
+                int tidx = music_view_track(ui, ui->music_sel);
+                if (tidx < 0 && n > 0)
+                    tidx = 0;
+                if (tidx >= 0) {
+                    music_play(tidx);
+                    sound_play(SND_MUSIC_ACT);
+                }
+            }
+        } else if (ui->music_view) { /* öppnar valt album/mapp (0 = alla låtar) */
             ui->music_album = ui->album_sel;
             ui->music_view = 0;
             ui->music_sel = ui->music_target = 0;
@@ -4949,7 +5014,7 @@ static void draw_music_grid(Ui *ui, float dt, float a, float slide, float art_a)
     if (has_sel) {
         int k = ui->album_sel;
         int playing_here = cur >= 0 && cur < MAX_MUSIC_TRACKS && state != MUSIC_STOPPED && (k > 0 && s_track_grp[cur] == k);
-        draw_music_grid_tile(ui, k, sel_x, sel_y, MGRID_TILE, 1, playing_here, state == MUSIC_PLAYING,
+        draw_music_grid_tile(ui, k, sel_x, sel_y, MGRID_TILE, !ui->music_panel_focus, playing_here, state == MUSIC_PLAYING,
                              dt, a, art_a, cx, cy, cw, ch);
     }
     gfx_clip_reset();
@@ -4971,14 +5036,19 @@ static void draw_music(Ui *ui)
     /* --- höger kort: "spelas nu" --- */
     float px = MUSIC_PANEL_X, pw = SCREEN_W - LIB_MARGIN - MUSIC_PANEL_X;
     float py = MUSIC_LIST_Y + slide, ph = MUSIC_PANEL_H;
-    u32 border = th->ink      ? COLOR_ALPHA(th->ink->border, (int)(235 * a))
+    u32 border = ui->music_panel_focus ? (th->ink ? with_alpha(th->ink->sel_edge, a) : with_alpha(LIGHT, 0.92f * a))
+               : th->ink      ? COLOR_ALPHA(th->ink->border, (int)(235 * a))
                : g_theme == 0 ? RGBA(44, 55, 74, (int)(210 * a))
                               : with_alpha(th->accent, 0.35f * a);
     u32 panel_bg = th->ink      ? COLOR_ALPHA(th->ink->panel, (int)(242 * a))
                  : g_theme == 0 ? RGBA(18, 24, 34, (int)(238 * a))
                                 : with_alpha(th->card, 0.90f * a);
+    if (ui->music_panel_focus)
+        gfx_glow(px, py + 2.0f, pw, ph, 6.0f, with_alpha(theme_toggle_on(th), 0.28f * a));
     gfx_round_rect(px, py, pw, ph, 10.0f, border);
     gfx_round_rect(px + 1.0f, py + 1.0f, pw - 2.0f, ph - 2.0f, 9.2f, panel_bg);
+    if (ui->music_panel_focus)
+        gfx_ring(px - 0.5f, py - 0.5f, pw + 1.0f, ph + 1.0f, 10.5f, border);
     text_draw(px + 12.0f, py + 16.5f, 0.54f, 0, with_alpha(THEME_INK(th, text, TEXT_MAIN), a), ALIGN_LEFT, L(S_NOW_PLAYING));
     u32 shuf_on = th->ink ? with_alpha(th->ink->sym[THEME_SYM_CROSS], a) : with_alpha(th->accent, a);
     u32 shuf_off = th->ink ? COLOR_ALPHA(th->ink->text_muted, (int)(160 * a)) : RGBA(140, 152, 172, (int)(75 * a));
@@ -5041,14 +5111,23 @@ static void draw_music(Ui *ui)
         if (du > 0)
             text_draw(bxx + bw, by + 13.0f, 0.44f, 0, ts_col, ALIGN_RIGHT, d);
         float tx = px + pw * 0.5f, ty = py + ph - 21.0f;
-        draw_transport_step(tx - 34.0f, ty, -1, ui->seeking && ui->seek_dir < 0, a);
+        int prev_hi = (ui->seeking && ui->seek_dir < 0) || (ui->music_step_dir < 0 && ui->music_step_time > 0.0f);
+        int next_hi = (ui->seeking && ui->seek_dir > 0) || (ui->music_step_dir > 0 && ui->music_step_time > 0.0f);
+        draw_transport_step(tx - 34.0f, ty, -1, prev_hi, a);
+        if (ui->music_panel_focus)
+            gfx_ring(tx - 13.0f, ty - 13.0f, 26.0f, 26.0f, 13.0f, with_alpha(theme_toggle_on(th), 0.95f * a));
         gfx_circle(tx, ty, 10.5f, with_alpha(THEME_INK(th, pill_fill, LIGHT), 0.96f * a));
         u32 glyph_fg = THEME_INK(th, pill_ink, DARK);
         if (ui->seeking)
             draw_seek_glyph(tx, ty, 5.2f, ui->seek_dir, with_alpha(glyph_fg, a));
         else
             draw_play_glyph(tx, ty, 6.2f, state == MUSIC_PLAYING, with_alpha(glyph_fg, a));
-        draw_transport_step(tx + 34.0f, ty, 1, ui->seeking && ui->seek_dir > 0, a);
+        draw_transport_step(tx + 34.0f, ty, 1, next_hi, a);
+    } else if (n && ui->music_panel_focus) {
+        float tx = px + pw * 0.5f, ty = py + ph - 21.0f;
+        gfx_ring(tx - 13.0f, ty - 13.0f, 26.0f, 26.0f, 13.0f, with_alpha(theme_toggle_on(th), 0.95f * a));
+        gfx_circle(tx, ty, 10.5f, with_alpha(THEME_INK(th, pill_fill, LIGHT), 0.96f * a));
+        draw_play_glyph(tx, ty, 6.2f, 0, with_alpha(THEME_INK(th, pill_ink, DARK), a));
     }
 
     float left_max = MUSIC_PANEL_X - LIB_MARGIN - 16.0f;
@@ -5122,7 +5201,7 @@ static void draw_music(Ui *ui)
             float cov_a = 0.0f;
             Texture *cov = loader_cover_get(tidx, s_grp_gen, ui->music_cover_stamp, dt, &cov_a);
             draw_music_row(MUSIC_LIST_X, y, MUSIC_LIST_W, c->title, tr->title, c->sub,
-                           cov, cov_a, tidx, i == ui->music_sel, active, state == MUSIC_PLAYING,
+                           cov, cov_a, tidx, !ui->music_panel_focus && i == ui->music_sel, active, state == MUSIC_PLAYING,
                            ui->time, dt, a, art_a, cx, cy, cw, ch);
         }
         gfx_clip_reset();
@@ -5133,7 +5212,8 @@ static void draw_music(Ui *ui)
     u32 label_col = th->ink ? COLOR_ALPHA(th->ink->text, (int)(245 * a)) : RGBA(218, 224, 235, (int)(238 * a));
     u32 active_lbl = th->ink ? with_alpha(th->ink->sym[THEME_SYM_CROSS], a) : with_alpha(th->accent, a);
     int cur_tidx = !ui->music_view ? music_view_track(ui, ui->music_sel) : -1;
-    const char *play = L(ui->music_view ? S_SELECT : cur_tidx == cur && state == MUSIC_PLAYING ? S_PAUSE : S_PLAY);
+    const char *play = ui->music_panel_focus ? L(state == MUSIC_PLAYING ? S_PAUSE : S_PLAY)
+                     : L(ui->music_view ? S_SELECT : cur_tidx == cur && state == MUSIC_PLAYING ? S_PAUSE : S_PLAY);
     theme_button(th, x + 6.5f, y, 6.5f, ui->confirm_circle ? BTN_CIRCLE : BTN_CROSS, 0,
                  with_alpha(LIGHT, 0.96f * a), with_alpha(DARK, a));
     x += 17.0f;
@@ -5143,12 +5223,20 @@ static void draw_music(Ui *ui)
     x += 17.0f;
     text_draw(x, y + 4.5f, 0.54f, 0, g_shuffle ? active_lbl : label_col, ALIGN_LEFT, L(S_SHUFFLE));
     x += text_width(0.54f, 0, L(S_SHUFFLE)) + 10.0f;
-    theme_button(th, x + 6.5f, y, 6.5f, BTN_TRIANGLE, 0, with_alpha(LIGHT, 0.96f * a), with_alpha(DARK, a));
-    x += 17.0f;
-    const char *tri_lbl = ui->music_view ? L(S_TRACKS) : L(ui->music_group ? S_FOLDERS : S_ALBUMS);
-    text_draw(x, y + 4.5f, 0.54f, 0, label_col, ALIGN_LEFT, tri_lbl);
-    if (!ui->music_view) {
+    if (ui->music_panel_focus) {
+        theme_button(th, x + 6.5f, y, 6.5f, ui->confirm_circle ? BTN_CROSS : BTN_CIRCLE, 0,
+                     with_alpha(LIGHT, 0.96f * a), with_alpha(DARK, a));
+        x += 17.0f;
+        text_draw(x, y + 4.5f, 0.54f, 0, label_col, ALIGN_LEFT, L(S_BACK));
+        x += text_width(0.54f, 0, L(S_BACK)) + 10.0f;
+    } else {
+        theme_button(th, x + 6.5f, y, 6.5f, BTN_TRIANGLE, 0, with_alpha(LIGHT, 0.96f * a), with_alpha(DARK, a));
+        x += 17.0f;
+        const char *tri_lbl = ui->music_view ? L(S_TRACKS) : L(ui->music_group ? S_FOLDERS : S_ALBUMS);
+        text_draw(x, y + 4.5f, 0.54f, 0, label_col, ALIGN_LEFT, tri_lbl);
         x += text_width(0.54f, 0, tri_lbl) + 10.0f;
+    }
+    if (ui->music_panel_focus || !ui->music_view) {
         u32 arr = THEME_INK(th, fg_hi, LIGHT);
         float l[6] = { x, y, x + 6.0f, y - 4.5f, x + 6.0f, y + 4.5f };
         gfx_fan(x + 3.0f, y, l, 3, with_alpha(arr, 0.94f * a));
