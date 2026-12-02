@@ -775,7 +775,8 @@ int settings_update(const UiInput *in, float dt)
             else
                 *it->value = nv;
             mark_dirty(it);
-            sound_play(change > 0 ? SND_SLIDER_UP : SND_SLIDER_DN);
+            if (it->value != &s_volume)
+                sound_play(change > 0 ? SND_SLIDER_UP : SND_SLIDER_DN);
             if (it->value == &g_lang_setting) {
                 lang_apply();
                 if (lang_needs_cjk())

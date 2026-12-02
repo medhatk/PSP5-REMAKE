@@ -6019,12 +6019,12 @@ static void draw_launch_confirm(Ui *ui)
 
     gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(0, 0, 0, (int)(110 * a)));
     gfx_glow(x, y + 3.0f * scale, w, h, 10.0f * scale, RGBA(0, 0, 0, (int)(110 * a)));
-    gfx_round_rect(x, y, w, h, 18.0f * scale, panel);
+    gfx_round_rect(x, y, w, h, 10.0f * scale, panel);
 
     int idx = ui_selected(ui);
     if (ui->bg_cur && ui->bg_index == idx) {
-        draw_rounded_tex(ui->bg_cur, x, y, w, h, 18.0f * scale, RGBA(255, 255, 255, (int)(255 * a)));
-        gfx_round_rect(x, y, w, h, 18.0f * scale, RGBA(8, 11, 19, (int)(112 * a)));
+        draw_rounded_tex(ui->bg_cur, x, y, w, h, 10.0f * scale, RGBA(255, 255, 255, (int)(255 * a)));
+        gfx_round_rect(x, y, w, h, 10.0f * scale, RGBA(8, 11, 19, (int)(112 * a)));
     }
 
     IconSlot *slot = loader_icon(idx);
@@ -6066,7 +6066,7 @@ static void draw_launch_transition(Ui *ui)
     float fade = 1.0f - smooth(p * 2.2f);
     float w = lerpf(300.0f, SCREEN_W, p), h = lerpf(160.0f, SCREEN_H, p);
     float x = (SCREEN_W - w) * 0.5f, y = (SCREEN_H - h) * 0.5f;
-    float r = 18.0f * (1.0f - p);
+    float r = 10.0f * (1.0f - p);
     float cx = SCREEN_W * 0.5f;
     int idx = ui_selected(ui);
     u32 panel = th->ink ? th->ink->panel : RGBA(20, 25, 35, 255);
