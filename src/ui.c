@@ -75,11 +75,11 @@
 #define MTRACK_ROWS    6
 #define MGRID_COLS     3
 #define MGRID_VIS_ROWS 2
-#define MGRID_X        16.0f
-#define MGRID_Y        60.0f
-#define MGRID_TILE     66.0f
-#define MGRID_GAP_X    13.0f
-#define MGRID_ROW_H    90.0f
+#define MGRID_X        18.0f
+#define MGRID_Y        58.0f
+#define MGRID_TILE     62.0f
+#define MGRID_GAP_X    16.0f
+#define MGRID_ROW_H    91.0f
 
 #define BG_DELAY   0.18f /* stå still så här länge innan bakgrunden laddas */
 #define BG_FADE    3.5f  /* övertoningshastighet (1/s) */

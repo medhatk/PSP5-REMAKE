@@ -9,6 +9,8 @@
 #include <string.h>
 #include <strings.h>
 #include "testrun.h"
+#include "image.h"
+#include "gfx.h"
 
 #define MAX_STEPS 128
 
@@ -165,13 +167,18 @@ int testrun_take_resume(void)
 /* Skärmdump: signalera testskriptet på datorn, som fångar PPSSPP-fönstret och tar bort .req. */
 static int s_requested, s_poll;
 
-void testrun_frame(void)
+void testrun_frame(const u32 *vram, int stride)
 {
     if (!s_active || s_wait > 0 || s_hold > 0 || s_pos >= s_count || s_steps[s_pos].op != 's')
         return;
     char path[80];
     snprintf(path, sizeof(path), "ms0:/PSP5/shots/%s.req", s_steps[s_pos].name);
     if (!s_requested) {
+        if (vram) {
+            char png[80];
+            snprintf(png, sizeof(png), "ms0:/PSP5/shots/%s.png", s_steps[s_pos].name);
+            img_save_png(png, vram, SCREEN_W, SCREEN_H, stride);
+        }
         SceUID fd = sceIoOpen(path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
         if (fd >= 0)
             sceIoClose(fd);

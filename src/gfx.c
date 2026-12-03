@@ -197,8 +197,9 @@ void gfx_end_with(void (*after_draw)(void))
     s_video_frame_pending = 0;
     if (after_draw)
         after_draw();
-    osd_capture((const u32 *)(0x44000000 + (u32)s_draw), BUF_W);
-    testrun_frame(); /* bara i testbyggen */
+    const u32 *vram = (const u32 *)(0x44000000 + (u32)s_draw);
+    osd_capture(vram, BUF_W);
+    testrun_frame(vram, BUF_W); /* bara i testbyggen */
     sceDisplayWaitVblankStart();
     s_draw = sceGuSwapBuffers();
 }
@@ -486,11 +487,24 @@ void font_init(int need_jpn)
 {
     intraFontInit();
     s_font = intraFontLoad("flash0:/font/ltn0.pgf", INTRAFONT_CACHE_LARGE | INTRAFONT_CACHE_ALL);
+#ifdef PSP5_TEST
+    if (!s_font)
+        s_font = intraFontLoad("ms0:/PSP5/flash0/font/ltn0.pgf", INTRAFONT_CACHE_LARGE | INTRAFONT_CACHE_ALL);
+#endif
     s_bold = intraFontLoad("flash0:/font/ltn4.pgf", INTRAFONT_CACHE_MED);
+#ifdef PSP5_TEST
+    if (!s_bold)
+        s_bold = intraFontLoad("ms0:/PSP5/flash0/font/ltn4.pgf", INTRAFONT_CACHE_MED);
+#endif
     if (!s_bold)
         s_bold = s_font;
-    if (need_jpn)
+    if (need_jpn) {
         s_jpn = intraFontLoad("flash0:/font/jpn0.pgf", INTRAFONT_STRING_UTF8);
+#ifdef PSP5_TEST
+        if (!s_jpn)
+            s_jpn = intraFontLoad("ms0:/PSP5/flash0/font/jpn0.pgf", INTRAFONT_STRING_UTF8);
+#endif
+    }
 
     intraFont *fonts[] = { s_font, s_bold };
     for (int i = 0; i < 2; i++) {

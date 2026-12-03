@@ -25,7 +25,11 @@ demonstration; compatibility and playback should still be checked on real PSP ha
 
 | Music | Pictures |
 |---|---|
-| <img src="docs/screenshots/music.png" width="480" alt="Music player with a sample track playing"> | <img src="docs/screenshots/pictures.png" width="480" alt="Picture browser and preview"> |
+| <img src="docs/screenshots/music.png" width="480" alt="Music album cover grid with Now playing card"> | <img src="docs/screenshots/pictures.png" width="480" alt="Picture browser and preview"> |
+
+| Music Tracks | Music Folders |
+|---|---|
+| <img src="docs/screenshots/music-albums.png" width="480" alt="Music track list with mini cover thumbnails"> | <img src="docs/screenshots/music-folders.png" width="480" alt="Music folder cover grid"> |
 
 | Settings |
 |---|
@@ -75,11 +79,12 @@ lists clean while maintaining the same PS5 card layout, background artwork, and 
 
 **Media** acts as a unified media hub with three dedicated cards:
 
-- **Music**, like the music player in the XMB: it lists MP3, M4A, and M4B (AAC) files in `ms0:/MUSIC` (and `ef0:/MUSIC` on
-  the PSP Go, including sub-folders) with their titles and artists, and keeps playing in the background while you browse
-  your games. △ opens the album list. The track that's playing shows up as a little note pill at the top of the other tabs.
-  "Now playing" shows the album art – from the file itself or a `cover.jpg` / `folder.jpg` in the album folder – and
-  holding ← or → seeks through the track (the longer you hold, the faster it goes).
+- **Music**, like the music player in the XMB: it opens directly on an **album/folder cover grid** for MP3, M4A, and
+  M4B (AAC) files in `ms0:/MUSIC` (and `ef0:/MUSIC` on the PSP Go, including sub-folders), and keeps playing in the
+  background while you browse your games. **SELECT** switches between **Albums** and **Folders** views, △ toggles the
+  track list (with cover thumbnails per row), and pressing → past the grid focuses the **Now playing** card to
+  play/pause, skip tracks, or hold ← / → to seek. Artwork is loaded from embedded tags or `cover.jpg` / `folder.jpg`
+  in the album folder.
 - **Pictures**: your JPEG, PNG, and BMP pictures in `PICTURE`, `PSP/PHOTO`, or `PSP/SCREENSHOT`, with instant card
   previews. Press ✕ to view a picture full screen (← → to flip
   through them, and ✕ again to set the picture as your wallpaper).
@@ -180,15 +185,15 @@ Everything you need to get PSP5 REMAKE onto your PSP – as a normal app or as A
 | ↑ ↓ | move between rows in the Library |
 | L / R | switch between Games, Apps, Library, and Media |
 | □ | options: pin to front · move (pinned games) · in the Library also sort (name / recently added) · Information & Saved Data · shuffle in Music · delete a letter in Search |
-| △ | Settings · albums in Music |
-| ✕ in Music | play the selected track (or pause it) |
-| ← → in Music | previous / next track · hold to seek |
+| △ | Settings · toggle track list / cover grid in Music |
+| ✕ in Music | open album/folder or play/pause the selected track |
+| ← → in Music | move across the cover grid (→ into Now playing) · in Now playing or track list: previous / next track · hold to seek |
 | ✕ in Pictures | view the selected image; press again to set it as wallpaper |
 | ← → in Videos | seek 10 seconds backward / forward during MP4 playback |
 | ✕ or START | start the selected game / open media |
 | any button | skip the startup screen |
 | ○ | back |
-| SELECT | categories (folders in ISO and PSP/GAME) |
+| SELECT | categories (folders in ISO and PSP/GAME) · switch Albums / Folders in Music |
 | HOME | Control Center: music, screenshot, sleep, Standby Screen, USB, files, settings, XMB, restart, power off |
 | ♪ or L + R + START | take a screenshot (PNG in `PICTURE/PSP5`) |
 
