@@ -9,6 +9,8 @@ see [INSTALL.md](INSTALL.md) for installation and hardware compatibility notes.
 
 PSP5 REMAKE is an unofficial fan project. Its interface is original work and is not affiliated with Sony.
 
+Support development: https://paypal.me/Medhtkaram
+
 ## Screenshots
 
 These screenshots show the current UI in PPSSPP using generated sample games, apps, music, pictures, and saved data.
@@ -260,6 +262,11 @@ on the PSP Go).
   psp-cfw-sdk.
 - [pspdev](https://github.com/pspdev) for the toolchain, PSPSDK and packages.
 - intraFont, libpng, zlib, LZ4 and libcisoread.
+
+## Support the project
+
+PSP5 REMAKE is free and open source. If you find it useful and would like to support ongoing development,
+you can contribute here: https://paypal.me/Medhtkaram
 
 ## License
 
