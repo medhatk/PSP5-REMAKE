@@ -9,6 +9,8 @@ wait 6
 press down
 wait 6
 press down
+wait 6
+press down
 wait 10
 press cross
 wait 15

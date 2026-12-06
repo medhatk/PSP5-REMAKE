@@ -99,6 +99,8 @@ static float smooth(float t) { t = clampf(t, 0, 1); return t * t * (3 - 2 * t); 
 /* bildfrekvensoberoende utjämning mot målet */
 static float approach(float cur, float target, float speed, float dt)
 {
+    if (g_reduce_motion)
+        return target;
     return lerpf(cur, target, 1.0f - expf(-speed * dt));
 }
 static u32 with_alpha(u32 c, float a)
@@ -606,16 +608,79 @@ static void toggle_sort(Ui *ui)
     for (int p = 0; p < v->count; p++)
         if (v->idx[p] == chosen)
             ui->sel[TAB_LIBRARY] = p;
-    ui->tab_anim = 0.4f;
+    ui->tab_anim = g_reduce_motion ? 1.0f : 0.4f;
     ui->lib_label_for = -2;
     sound_play(SND_TOGGLE);
 }
 
 static float row_entry_offset(int tab, int intro)
 {
+    if (g_reduce_motion)
+        return 0.0f;
     if (tab == TAB_GAMES || tab == TAB_APPS)
         return intro ? -0.75f : -0.45f;
     return intro ? 1.5f : 0.7f;
+}
+
+static int top_nav_group(int tab)
+{
+    if (tab == TAB_GAMES) return 0;
+    if (tab == TAB_APPS) return 1;
+    if (tab == TAB_LIBRARY) return 2;
+    if (tab == TAB_MEDIA || tab == TAB_MUSIC || tab == TAB_PICTURES || tab == TAB_VIDEO) return 3;
+    return -1;
+}
+
+static int top_group_visible(int group)
+{
+    if (group == 0) return 1; /* Games is always shown */
+    if (group == 1) return g_tab_apps != 0;
+    if (group == 2) return g_tab_library != 0;
+    if (group == 3) return g_tab_media != 0;
+    return 0;
+}
+
+static int media_visible_kinds(int out[3])
+{
+    int n = 0;
+    if (g_media_music)    out[n++] = 0;
+    if (g_media_pictures) out[n++] = 1;
+    if (g_media_videos)   out[n++] = 2;
+    if (!n)               out[n++] = 0;
+    return n;
+}
+
+static int media_kind_for_sel(int sel)
+{
+    int kinds[3];
+    int n = media_visible_kinds(kinds);
+    if (sel < 0) sel = 0;
+    if (sel >= n) sel = n - 1;
+    return kinds[sel];
+}
+
+static int media_sel_for_kind(int kind)
+{
+    int kinds[3];
+    int n = media_visible_kinds(kinds);
+    for (int i = 0; i < n; i++)
+        if (kinds[i] == kind)
+            return i;
+    return 0;
+}
+
+static int tab_visible(int tab)
+{
+    if (tab == TAB_MUSIC)    return g_tab_media && g_media_music;
+    if (tab == TAB_PICTURES) return g_tab_media && g_media_pictures;
+    if (tab == TAB_VIDEO)    return g_tab_media && g_media_videos;
+    int g = top_nav_group(tab);
+    return g < 0 || top_group_visible(g);
+}
+
+static int row_has_library_card(int tab, int count)
+{
+    return (tab == TAB_GAMES || tab == TAB_APPS) && g_tab_library && count > 0;
 }
 
 static void switch_tab(Ui *ui, int tab)
@@ -625,16 +690,20 @@ static void switch_tab(Ui *ui, int tab)
     if (tab == TAB_SEARCH) /* ○ i sökningen går tillbaka hit */
         ui->search_from = ui->tab;
     if (tab == TAB_MEDIA) {
+        int kinds[3];
+        int nm = media_visible_kinds(kinds);
         if (ui->tab == TAB_MUSIC)
-            ui->sel[TAB_MEDIA] = 0;
+            ui->sel[TAB_MEDIA] = media_sel_for_kind(0);
         else if (ui->tab == TAB_PICTURES)
-            ui->sel[TAB_MEDIA] = 1;
+            ui->sel[TAB_MEDIA] = media_sel_for_kind(1);
         else if (ui->tab == TAB_VIDEO)
-            ui->sel[TAB_MEDIA] = 2;
+            ui->sel[TAB_MEDIA] = media_sel_for_kind(2);
+        if (ui->sel[TAB_MEDIA] >= nm)
+            ui->sel[TAB_MEDIA] = nm - 1;
     }
     ui->tab_prev = ui->tab;
     ui->tab = tab;
-    ui->tab_anim = 0;
+    ui->tab_anim = g_reduce_motion ? 1.0f : 0.0f;
     sound_play(SND_SWIPE);
     ui->pos = ui->sel[tab] + row_entry_offset(tab, 0); /* raden glider in mjukt */
     ui->still = 0;
@@ -655,6 +724,58 @@ static void switch_tab(Ui *ui, int tab)
 void ui_set_tab(Ui *ui, int tab)
 {
     switch_tab(ui, tab);
+}
+
+void ui_ensure_visible_tab(Ui *ui)
+{
+    if (!g_tab_library) {
+        static const int row_tabs[2] = { TAB_GAMES, TAB_APPS };
+        for (int k = 0; k < 2; k++) {
+            int t = row_tabs[k];
+            int cnt = ui->views[t].count;
+            if (cnt > 0 && ui->sel[t] >= cnt) {
+                ui->sel[t] = cnt - 1;
+                if (ui->tab == t) {
+                    ui->pos = ui->sel[t];
+                    ui->still = 0;
+                    ui->label_for = -999;
+                }
+            }
+        }
+    }
+    {
+        int kinds[3];
+        int nm = media_visible_kinds(kinds);
+        if (ui->sel[TAB_MEDIA] >= nm)
+            ui->sel[TAB_MEDIA] = nm - 1;
+        if (ui->tab == TAB_MEDIA) {
+            ui->pos = ui->sel[TAB_MEDIA];
+            ui->still = 0;
+            ui->label_for = -999;
+        }
+    }
+    if (!tab_visible(ui->tab)) {
+        int fallback = ((ui->tab == TAB_MUSIC || ui->tab == TAB_PICTURES || ui->tab == TAB_VIDEO) && g_tab_media)
+                           ? TAB_MEDIA : TAB_GAMES;
+        if (ui->tab == TAB_MUSIC)
+            loader_cover_clear();
+        ui->tab = fallback;
+        ui->tab_prev = fallback;
+        ui->tab_anim = 1;
+        ui->pos = ui->sel[fallback];
+        ui->still = 0;
+        ui->label_for = -999;
+        ui->seek_dir = ui->seeking = 0;
+        ui->music_panel_focus = 0;
+        ui->music_panel_guard = 0;
+        ui->pic_viewing = 0;
+        ui->vid_viewing = 0;
+        ui->menu_open = 0;
+        ui->cat_open = 0;
+        ui->moving = 0;
+        if (fallback < TAB_MUSIC)
+            loader_set_view(view(ui));
+    }
 }
 
 /* --- färgton --- */
@@ -686,10 +807,10 @@ static void utf8_pop(char *s)
 
 static int label_key(const Ui *ui)
 {
-    if ((ui->tab == TAB_GAMES || ui->tab == TAB_APPS) && view(ui)->count && ui->sel[ui->tab] == view(ui)->count)
+    if (row_has_library_card(ui->tab, view(ui)->count) && ui->sel[ui->tab] == view(ui)->count)
         return -3; /* Spelbibliotekskortet längst till höger */
     if (ui->tab == TAB_MEDIA)
-        return -10 - ui->sel[TAB_MEDIA];
+        return -10 - media_kind_for_sel(ui->sel[TAB_MEDIA]);
     return ui_selected(ui);
 }
 
@@ -706,7 +827,7 @@ static void fit_label(Ui *ui)
     }
     if (ui->tab == TAB_MEDIA) {
         static const StrId media_names[3] = { S_TAB_MUSIC, S_TAB_PICTURES, S_TAB_VIDEO };
-        int m = clampf(ui->sel[TAB_MEDIA], 0, 2);
+        int m = media_kind_for_sel(ui->sel[TAB_MEDIA]);
         ui->label_size = 0.78f;
         snprintf(ui->label, sizeof(ui->label), "%s", L(media_names[m]));
         return;
@@ -802,6 +923,7 @@ void ui_init(Ui *ui, const EntryList *list, int confirm_circle, int can_launch)
     ui->pic_tex_for = -1;
     ui->vid_thumb_for = -1;
     ui->search_launch_idx = -1;
+    ui->intro = g_reduce_motion ? 1.0f : 0.0f;
     ui->tab_anim = 1;
     ui->music_view = 1; /* album/folder cover grid is the default screen in Music */
     ui->accent[0] = ui->accent[1] = ui->accent[2] = 120;
@@ -814,6 +936,8 @@ void ui_init(Ui *ui, const EntryList *list, int confirm_circle, int can_launch)
     if (!had_last || (ui->tab != TAB_GAMES && ui->tab != TAB_APPS && ui->tab != TAB_LIBRARY && ui->tab != TAB_MEDIA))
         ui->tab = (had_last && (ui->tab == TAB_MUSIC || ui->tab == TAB_PICTURES || ui->tab == TAB_VIDEO))
                       ? TAB_MEDIA : TAB_GAMES;
+    if (!tab_visible(ui->tab))
+        ui->tab = TAB_GAMES;
     ui->tab_prev = ui->tab;
     char key[80];
     for (int t = 0; t < TAB_MUSIC; t++)
@@ -917,7 +1041,7 @@ static int menu_items(const Ui *ui, int out[5])
     }
     out[n++] = MI_PIN;
     out[n++] = MI_INFO;
-    if ((ui->tab == TAB_GAMES || ui->tab == TAB_APPS) && s_meta && sel >= 0)
+    if ((ui->tab == TAB_GAMES || ui->tab == TAB_APPS) && g_tab_apps && s_meta && sel >= 0)
         out[n++] = MI_TAB;
     if ((ui->tab == TAB_GAMES || ui->tab == TAB_APPS) && s_meta && (g_all_games || meta(ui_selected(ui))->pinned))
         out[n++] = MI_MOVE;
@@ -1159,7 +1283,7 @@ void ui_free(Ui *ui)
 
 void ui_replay_intro(Ui *ui)
 {
-    ui->intro = 0;
+    ui->intro = g_reduce_motion ? 1.0f : 0.0f;
     if (ui->tab < TAB_MUSIC)
         ui->pos = ui->sel[ui->tab] + row_entry_offset(ui->tab, 1);
 }
@@ -1243,7 +1367,7 @@ static void update_background(Ui *ui, float dt)
         tex_free(ui->logo_cur);
         ui->logo_cur = NULL;
     }
-    ui->bg_fade = clampf(ui->bg_fade + dt * BG_FADE, 0, 1);
+    ui->bg_fade = clampf(ui->bg_fade + dt * BG_FADE * (g_reduce_motion ? 3.5f : 1.0f), 0, 1);
     if (ui->bg_fade >= 1 && ui->bg_old) {
         tex_free(ui->bg_old);
         ui->bg_old = NULL;
@@ -1271,7 +1395,7 @@ static void update_cover(Ui *ui, float dt)
             tex_free(tex); /* låten hann bytas */
     }
     if (ui->cover)
-        ui->cover_fade = clampf(ui->cover_fade + dt * 4, 0, 1);
+        ui->cover_fade = clampf(ui->cover_fade + dt * (g_reduce_motion ? 14.0f : 4.0f), 0, 1);
 }
 
 /* Music grouping: Albums (merges multi-artist compilations) or Folders (XMB-style relative paths under MUSIC/).
@@ -1606,7 +1730,7 @@ static void update_music(Ui *ui, const UiInput *in, float dt)
             ui->seek_dir = ui->seeking = 0;
             music_sync_grid_scroll(ui);
         } else {
-            switch_tab(ui, TAB_MEDIA);
+            switch_tab(ui, g_tab_media ? TAB_MEDIA : TAB_GAMES);
         }
         sound_play(SND_BACK);
         return;
@@ -1864,7 +1988,7 @@ static void update_pictures(Ui *ui, const UiInput *in, float dt)
         }
         u32 back_btn = ui->confirm_circle ? PSP_CTRL_CROSS : PSP_CTRL_CIRCLE;
         if (ui->intro >= 1 && (in->pressed & back_btn)) {
-            switch_tab(ui, TAB_MEDIA);
+            switch_tab(ui, g_tab_media ? TAB_MEDIA : TAB_GAMES);
             sound_play(SND_BACK);
         }
         return;
@@ -1886,7 +2010,7 @@ static void update_pictures(Ui *ui, const UiInput *in, float dt)
     } else {
         u32 back_btn = ui->confirm_circle ? PSP_CTRL_CROSS : PSP_CTRL_CIRCLE;
         if (ui->intro >= 1 && (in->pressed & back_btn)) {
-            switch_tab(ui, TAB_MEDIA);
+            switch_tab(ui, g_tab_media ? TAB_MEDIA : TAB_GAMES);
             sound_play(SND_BACK);
             return;
         }
@@ -2250,7 +2374,7 @@ static void update_videos(Ui *ui, const UiInput *in, float dt)
     if (!n) {
         ui->vid_viewing = 0;
         if (ui->intro >= 1 && (in->pressed & back_btn)) {
-            switch_tab(ui, TAB_MEDIA);
+            switch_tab(ui, g_tab_media ? TAB_MEDIA : TAB_GAMES);
             sound_play(SND_BACK);
         }
         return;
@@ -2269,7 +2393,7 @@ static void update_videos(Ui *ui, const UiInput *in, float dt)
         }
     } else {
         if (ui->intro >= 1 && (in->pressed & back_btn)) {
-            switch_tab(ui, TAB_MEDIA);
+            switch_tab(ui, g_tab_media ? TAB_MEDIA : TAB_GAMES);
             sound_play(SND_BACK);
             return;
         }
@@ -2389,6 +2513,9 @@ static int collect_search_cached(const Ui *ui, const int **out)
     return s_search_nhits;
 }
 
+static void launch_selected_game(Ui *ui, int from_popup);
+static void request_launch(Ui *ui);
+
 static void update_search(Ui *ui, const UiInput *in, float dt)
 {
     const int *matches;
@@ -2431,8 +2558,10 @@ static void update_search(Ui *ui, const UiInput *in, float dt)
     if (ui->intro >= 1) {
         u32 confirm = ui->confirm_circle ? PSP_CTRL_CIRCLE : PSP_CTRL_CROSS;
         u32 back_btn = ui->confirm_circle ? PSP_CTRL_CROSS : PSP_CTRL_CIRCLE;
-        if (in->pressed & back_btn) {
-            switch_tab(ui, ui->search_from);
+        u32 exit_btn = back_btn | (g_btn_triangle == 0 ? PSP_CTRL_TRIANGLE : 0);
+        if (in->pressed & exit_btn) {
+            int dest = tab_visible(ui->search_from) ? ui->search_from : TAB_GAMES;
+            switch_tab(ui, dest);
             sound_play(SND_BACK);
             return;
         } else if (in->pressed & PSP_CTRL_SQUARE) {
@@ -2445,7 +2574,8 @@ static void update_search(Ui *ui, const UiInput *in, float dt)
             } else {
                 sound_play(SND_ERROR);
             }
-        } else if (in->pressed & confirm) {
+        } else if ((in->pressed & confirm) ||
+                   (g_btn_start == 1 && ui->search_focus == 1 && (in->pressed & PSP_CTRL_START))) {
             if (ui->search_focus == 0) {
                 char ch = SEARCH_KEYS[ui->search_key];
                 int len = strlen(ui->search_query);
@@ -2466,16 +2596,9 @@ static void update_search(Ui *ui, const UiInput *in, float dt)
                 ui->search_sel = 0;
                 ui->search_target = 0;
             } else if (n > 0) {
-                if (ui->can_launch) {
+                if (ui->can_launch)
                     ui->search_launch_idx = matches[ui->search_sel];
-                    ui->launch_confirm = 1;
-                    ui->launch_confirm_anim = 0;
-                    ui->still = BG_DELAY; /* load this game's cover immediately for the LiveArea card */
-                    sound_play(SND_OPEN);
-                } else {
-                    ui_toast(ui, L(S_NO_ARK));
-                    sound_play(SND_ERROR);
-                }
+                request_launch(ui);
             }
         }
     }
@@ -2510,7 +2633,8 @@ static void open_categories(Ui *ui)
 
 static void update_categories(Ui *ui, const UiInput *in, float dt)
 {
-    ui->cat_anim = clampf(ui->cat_anim + (ui->cat_open ? 7 : -7) * dt, 0, 1);
+    float anim_mul = g_reduce_motion ? 3.5f : 1.0f;
+    ui->cat_anim = clampf(ui->cat_anim + (ui->cat_open ? 7 : -7) * anim_mul * dt, 0, 1);
     if (!ui->cat_open) {
         if (ui->cat_anim <= 0 && ui->cat_bg) { /* stängd: släpp bilden */
             tex_free(ui->cat_bg);
@@ -2547,7 +2671,7 @@ static void update_categories(Ui *ui, const UiInput *in, float dt)
         ui->cat_bg_for = ui->cat_sel;
         ui->cat_bg_fade = 0;
     }
-    ui->cat_bg_fade = clampf(ui->cat_bg_fade + dt * 4, 0, 1);
+    ui->cat_bg_fade = clampf(ui->cat_bg_fade + dt * 4 * anim_mul, 0, 1);
 
     u32 ok = ui->confirm_circle ? PSP_CTRL_CIRCLE : PSP_CTRL_CROSS;
     u32 back = ui->confirm_circle ? PSP_CTRL_CROSS : PSP_CTRL_CIRCLE;
@@ -2557,7 +2681,7 @@ static void update_categories(Ui *ui, const UiInput *in, float dt)
             ui->cat[ui->tab] = s_pick[ui->cat_sel];
             ui_relist(ui, 0, 0); /* markeringen står kvar om kortet finns i kategorin */
             ui->pos = ui->sel[ui->tab] + row_entry_offset(ui->tab, 0);
-            ui->tab_anim = 0;
+            ui->tab_anim = g_reduce_motion ? 1.0f : 0.0f;
         }
         sound_play(SND_SELECT);
     } else if (in->pressed & (back | PSP_CTRL_SELECT)) { /* SELECT igen stänger (issue #39) */
@@ -2664,7 +2788,8 @@ static void ui_open_qs(Ui *ui)
 
 static void update_qs(Ui *ui, const UiInput *in, float dt)
 {
-    ui->qs_anim = clampf(ui->qs_anim + (ui->qs_open ? 5.5f : -8.0f) * dt, 0, 1);
+    float anim_mul = g_reduce_motion ? 3.5f : 1.0f;
+    ui->qs_anim = clampf(ui->qs_anim + (ui->qs_open ? 5.5f : -8.0f) * anim_mul * dt, 0, 1);
     ui->qs_pos = approach(ui->qs_pos, ui->qs_sel, 18.0f, dt);
     if (ui->qs_step_time > 0)
         ui->qs_step_time -= dt;
@@ -2785,9 +2910,10 @@ static void update_qs(Ui *ui, const UiInput *in, float dt)
 /* UI_SETTINGS / UI_ACTION (ui->cc_action) / UI_NONE */
 static int update_cc(Ui *ui, const UiInput *in, float dt)
 {
-    ui->cc_anim = clampf(ui->cc_anim + (ui->cc_open ? 5.5f : -8) * dt, 0, 1);
+    float anim_mul = g_reduce_motion ? 3.5f : 1.0f;
+    ui->cc_anim = clampf(ui->cc_anim + (ui->cc_open ? 5.5f : -8) * anim_mul * dt, 0, 1);
     ui->cc_pos = approach(ui->cc_pos, ui->cc_sel, 18.0f, dt);
-    ui->cc_label = clampf(ui->cc_label + dt * 7, 0, 1);
+    ui->cc_label = g_reduce_motion ? 1.0f : clampf(ui->cc_label + dt * 7, 0, 1);
     if (ui->cc_leave > 0) {
         /* tona till svart först – sedan byter main.c läge utan att något blinkar */
         ui->cc_leave += dt / CC_LEAVE;
@@ -2865,12 +2991,12 @@ static int update_cc(Ui *ui, const UiInput *in, float dt)
     return UI_NONE;
 }
 
-static void launch_selected_game(Ui *ui)
+static void launch_selected_game(Ui *ui, int from_popup)
 {
     int idx = ui_selected(ui);
     if (idx < 0)
         return;
-    ui->launch_from_popup = 1;
+    ui->launch_from_popup = from_popup;
     ui->launch = 0;
     if (s_meta) {
         meta(idx)->played = ++s_played_max;
@@ -2879,20 +3005,38 @@ static void launch_selected_game(Ui *ui)
     sound_play(SND_LAUNCH);
 }
 
+static void request_launch(Ui *ui)
+{
+    if (!ui->can_launch) {
+        ui_toast(ui, L(S_NO_ARK));
+        sound_play(SND_ERROR);
+        return;
+    }
+    if (g_launch_confirm) {
+        ui->launch_confirm = 1;
+        ui->launch_confirm_anim = 0;
+        ui->still = BG_DELAY; /* load this game's cover immediately for the LiveArea card */
+        sound_play(SND_OPEN);
+    } else {
+        launch_selected_game(ui, 0);
+    }
+}
+
 int ui_update(Ui *ui, const UiInput *in, float dt)
 {
     ui->time += dt;
     ui->video_player_input = *in;
     ui->video_player_dt = dt;
     ui->video_player_input_pending = 1;
-    ui->intro = clampf(ui->intro + dt * 2.2f, 0, 1);
-    ui->tab_anim = clampf(ui->tab_anim + dt * 4.0f, 0, 1);
+    float anim_mul = g_reduce_motion ? 3.5f : 1.0f;
+    ui->intro = clampf(ui->intro + dt * 2.2f * anim_mul, 0, 1);
+    ui->tab_anim = clampf(ui->tab_anim + dt * 4.0f * anim_mul, 0, 1);
     if (ui->toast_time > 0)
         ui->toast_time -= dt;
     if (ui->video_player)
         return UI_NONE; /* playback controls are consumed inside the active GU frame */
     if (ui->launch_confirm) {
-        ui->launch_confirm_anim = clampf(ui->launch_confirm_anim + dt * 7.5f, 0.0f, 1.0f);
+        ui->launch_confirm_anim = clampf(ui->launch_confirm_anim + dt * 7.5f * anim_mul, 0.0f, 1.0f);
         /* Keep the async background queue moving while the modal owns the controls. */
         ui->still += dt;
         update_background(ui, dt);
@@ -2905,7 +3049,7 @@ int ui_update(Ui *ui, const UiInput *in, float dt)
             sound_play(SND_BACK);
         } else if (in->pressed & (confirm | PSP_CTRL_START)) {
             ui->launch_confirm = 0;
-            launch_selected_game(ui);
+            launch_selected_game(ui, 1);
         }
         return UI_NONE; /* the confirmation dialog consumes every other control */
     }
@@ -2942,11 +3086,11 @@ int ui_update(Ui *ui, const UiInput *in, float dt)
         }
         if (ui->tab == TAB_GAMES || ui->tab == TAB_APPS)
             ui->pos = approach(ui->pos, ui->sel[ui->tab], 12.0f, dt);
-        ui->launch += dt / LAUNCH_LEN;
+        ui->launch += dt / (g_reduce_motion ? LAUNCH_LEN * 0.4f : LAUNCH_LEN);
         return ui->launch >= 1 ? UI_LAUNCH : UI_NONE;
     }
     /* alternativmenyn: ✕ väljer, ○ eller □ stänger – resten av gränssnittet får inga knappar */
-    ui->menu_anim = clampf(ui->menu_anim + (ui->menu_open ? 7 : -7) * dt, 0, 1);
+    ui->menu_anim = clampf(ui->menu_anim + (ui->menu_open ? 7 : -7) * anim_mul * dt, 0, 1);
     static const UiInput none = { 0, 0, 128, 128 };
     /* HOME öppnar Control Center var man än är (utom under startanimationen) och stänger
      * andra paneler – före dem, så att ingen av dem sväljer knappen */
@@ -2954,7 +3098,7 @@ int ui_update(Ui *ui, const UiInput *in, float dt)
         ui_open_cc(ui);
         in = &none;
     }
-    if ((in->pressed & PSP_CTRL_START) && !ui->qs_open && ui->intro >= 1) {
+    if (g_btn_start == 0 && (in->pressed & PSP_CTRL_START) && !ui->qs_open && ui->intro >= 1) {
         ui_open_qs(ui);
         in = &none;
     }
@@ -3009,10 +3153,18 @@ int ui_update(Ui *ui, const UiInput *in, float dt)
     update_categories(ui, in, dt);
     if (cat_was_open)
         in = &none;
-    if ((in->pressed & PSP_CTRL_SELECT) && ui->intro >= 1 &&
-        (ui->tab == TAB_GAMES || ui->tab == TAB_APPS || ui->tab == TAB_LIBRARY)) {
-        open_categories(ui);
-        in = &none;
+    if ((in->pressed & PSP_CTRL_SELECT) && ui->intro >= 1) {
+        if (g_btn_select == 0 &&
+            (ui->tab == TAB_GAMES || ui->tab == TAB_APPS || ui->tab == TAB_LIBRARY)) {
+            open_categories(ui);
+            in = &none;
+        } else if (g_btn_select == 1 &&
+                   ((ui->tab == TAB_GAMES || ui->tab == TAB_APPS || ui->tab == TAB_LIBRARY || ui->tab == TAB_MEDIA) ||
+                    (ui->tab == TAB_PICTURES && !ui->pic_viewing) ||
+                    (ui->tab == TAB_VIDEO && !ui->vid_viewing))) {
+            switch_tab(ui, TAB_MUSIC);
+            in = &none;
+        }
     }
     if (ui->tab == TAB_PICTURES && ui->pic_viewing && in != &none) {
         update_pictures(ui, in, dt);
@@ -3023,20 +3175,21 @@ int ui_update(Ui *ui, const UiInput *in, float dt)
         in = &none;
     }
 
-    /* L och R bläddrar direkt genom toppradens 4 val:
+    /* L och R bläddrar direkt genom toppradens synliga val:
      * Games (0) <-> Apps (1) <-> Library (2) <-> Media (3) */
     if ((in->pressed & (PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER)) && in != &none && ui->intro >= 1) {
-        int sec = 0;
-        if (ui->tab == TAB_APPS)
-            sec = 1;
-        else if (ui->tab == TAB_LIBRARY)
-            sec = 2;
-        else if (ui->tab == TAB_MUSIC || ui->tab == TAB_MEDIA || ui->tab == TAB_PICTURES || ui->tab == TAB_VIDEO)
-            sec = 3;
+        int sec = top_nav_group(ui->tab);
+        if (sec < 0)
+            sec = 0;
         int step = (in->pressed & PSP_CTRL_RTRIGGER) ? 1 : -1;
-        int next_sec = (sec + step + 4) % 4;
         static const int sec_tabs[4] = { TAB_GAMES, TAB_APPS, TAB_LIBRARY, TAB_MEDIA };
-        switch_tab(ui, sec_tabs[next_sec]);
+        for (int tries = 1; tries <= 3; tries++) {
+            int next_sec = (sec + step * tries + 16) % 4;
+            if (top_group_visible(next_sec)) {
+                switch_tab(ui, sec_tabs[next_sec]);
+                break;
+            }
+        }
     }
 
     int overlay = in == &none; /* en panel är öppen: knapprepetitionen tillhör den */
@@ -3055,11 +3208,15 @@ int ui_update(Ui *ui, const UiInput *in, float dt)
     u32 confirm = ui->confirm_circle ? PSP_CTRL_CIRCLE : PSP_CTRL_CROSS;
     u32 back_btn = ui->confirm_circle ? PSP_CTRL_CROSS : PSP_CTRL_CIRCLE;
 
-    /* Media-raden: 3 kort (Music, Pictures, Videos) */
+    /* Media-raden: synliga kort bland Music, Pictures och Videos */
     if (ui->tab == TAB_MEDIA && !overlay) {
-        int move_m = step_input(ui, in, dt, 0);
+        int kinds[3];
+        int nm = media_visible_kinds(kinds);
+        if (ui->sel[TAB_MEDIA] >= nm)
+            ui->sel[TAB_MEDIA] = nm - 1;
+        int move_m = nm > 1 ? step_input(ui, in, dt, 0) : 0;
         if (move_m) {
-            int next = (ui->sel[TAB_MEDIA] + move_m + 3) % 3;
+            int next = (ui->sel[TAB_MEDIA] + move_m + nm) % nm;
             if (next != ui->sel[TAB_MEDIA]) {
                 int wrapped = abs(next - ui->sel[TAB_MEDIA]) > 1;
                 ui->sel[TAB_MEDIA] = next;
@@ -3071,23 +3228,32 @@ int ui_update(Ui *ui, const UiInput *in, float dt)
         }
         if ((in->pressed & confirm) && ui->intro >= 1) {
             static const int media_tabs[3] = { TAB_MUSIC, TAB_PICTURES, TAB_VIDEO };
-            switch_tab(ui, media_tabs[(int)clampf(ui->sel[TAB_MEDIA], 0, 2)]);
+            switch_tab(ui, media_tabs[kinds[ui->sel[TAB_MEDIA]]]);
         }
     }
 
     int count = ui->tab < TAB_MUSIC ? view(ui)->count : 0;
     int is_row_tab = ui->tab == TAB_GAMES || ui->tab == TAB_APPS;
-    int row_count = is_row_tab && count ? count + 1 : count; /* +1 för Spelbibliotekskortet längst till höger */
+    int has_lib_card = row_has_library_card(ui->tab, count);
+    int row_count = has_lib_card ? count + 1 : count; /* +1 för Spelbibliotekskortet längst till höger */
     int *sel = &ui->sel[ui->tab];
+    if (is_row_tab && row_count > 0 && *sel >= row_count)
+        *sel = row_count - 1;
     int grid = ui->tab == TAB_LIBRARY;
     if (grid && !overlay && (in->pressed & back_btn) && ui->intro >= 1) {
         switch_tab(ui, TAB_GAMES);
         sound_play(SND_BACK);
     }
-    /* △ öppnar inställningarna, som före 2.1.0 (issue #34) – musikfliken har △ för album */
+    /* △-genväg på huvudflikarna (anpassningsbar: Sök / Inställningar / Av) – musikfliken har △ för album */
     if ((is_row_tab || ui->tab == TAB_MEDIA || grid) && (in->pressed & PSP_CTRL_TRIANGLE) &&
-        ui->intro >= 1 && ui->launch < 0)
-        return UI_SETTINGS;
+        ui->intro >= 1 && ui->launch < 0) {
+        if (g_btn_triangle == 0) {
+            switch_tab(ui, TAB_SEARCH);
+            in = &none;
+        } else if (g_btn_triangle == 1) {
+            return UI_SETTINGS;
+        }
+    }
     if ((is_row_tab || grid) && (in->pressed & PSP_CTRL_SQUARE) && ui_selected(ui) >= 0 &&
         ui->intro >= 1 && ui->launch < 0) {
         ui->menu_open = 1;
@@ -3119,20 +3285,13 @@ int ui_update(Ui *ui, const UiInput *in, float dt)
     }
     ui->still += dt;
 
-    /* START eller ✕ startar valt spel – eller öppnar Spelbiblioteket om sista kortet är valt */
-    if (ui->tab < TAB_MUSIC && (in->pressed & confirm) && row_count && ui->intro >= 1) {
-        if (is_row_tab && *sel == count) {
+    /* START (om valt) eller ✕ startar valt spel – eller öppnar Spelbiblioteket om sista kortet är valt */
+    u32 launch_btn = confirm | (g_btn_start == 1 ? PSP_CTRL_START : 0);
+    if (ui->tab < TAB_MUSIC && (in->pressed & launch_btn) && row_count && ui->intro >= 1) {
+        if (has_lib_card && *sel == count) {
             switch_tab(ui, TAB_LIBRARY);
         } else if (ui_selected(ui) >= 0) {
-            if (ui->can_launch) {
-                ui->launch_confirm = 1;
-                ui->launch_confirm_anim = 0;
-                ui->still = BG_DELAY; /* load this game's cover immediately for the LiveArea card */
-                sound_play(SND_OPEN);
-            } else {
-                ui_toast(ui, L(S_NO_ARK));
-                sound_play(SND_ERROR);
-            }
+            request_launch(ui);
         }
     }
 
@@ -3186,9 +3345,9 @@ int ui_update(Ui *ui, const UiInput *in, float dt)
 
     if (ui->label_for != label_key(ui)) {
         fit_label(ui);
-        ui->label_anim = 0;
+        ui->label_anim = g_reduce_motion ? 1.0f : 0.0f;
     }
-    ui->label_anim = clampf(ui->label_anim + dt * 5.0f, 0, 1);
+    ui->label_anim = g_reduce_motion ? 1.0f : clampf(ui->label_anim + dt * 5.0f, 0, 1);
     return UI_NONE;
 }
 
@@ -3323,41 +3482,45 @@ void ui_draw_calm_backdrop(const Theme *t, float time, const float accent[3], in
     }
 
     /* Figma ambient flowing waves (broad swells + crisp glowing wave ridges). */
-    float xy[48];
-    u32 colors[24];
-    for (int row = 0; row < 2; row++) {
-        for (int p = 0; p < 24; p++) {
-            float px = p * (SCREEN_W / 23.0f);
-            float tt = px / SCREEN_W;
-            float swell = sinf(tt * 4.2f + time * 0.14f + row * 0.9f) * 14.0f;
-            float py = 204.0f + row * 15.0f + tt * 18.0f + swell;
-            xy[p * 2] = px;
-            xy[p * 2 + 1] = py;
-            colors[p] = is_default ? RGBA(18, 52, 98, 52 - row * 10)
-                      : cur->ink   ? COLOR_ALPHA(cur->ink->panel_deep, 42 - row * 10)
-                                   : COLOR_ALPHA(cur->accent, 36 - row * 8);
+    if (g_backdrop_fx & 1) {
+        float xy[48];
+        u32 colors[24];
+        for (int row = 0; row < 2; row++) {
+            for (int p = 0; p < 24; p++) {
+                float px = p * (SCREEN_W / 23.0f);
+                float tt = px / SCREEN_W;
+                float swell = sinf(tt * 4.2f + time * 0.14f + row * 0.9f) * 14.0f;
+                float py = 204.0f + row * 15.0f + tt * 18.0f + swell;
+                xy[p * 2] = px;
+                xy[p * 2 + 1] = py;
+                colors[p] = is_default ? RGBA(18, 52, 98, 52 - row * 10)
+                          : cur->ink   ? COLOR_ALPHA(cur->ink->panel_deep, 42 - row * 10)
+                                       : COLOR_ALPHA(cur->accent, 36 - row * 8);
+            }
+            gfx_stroke(xy, colors, 24, 18.0f - row * 4.0f);
         }
-        gfx_stroke(xy, colors, 24, 18.0f - row * 4.0f);
-    }
-    for (int line = 0; line < 2; line++) {
-        for (int p = 0; p < 24; p++) {
-            float px = p * (SCREEN_W / 23.0f);
-            float tt = px / SCREEN_W;
-            float py = 212.0f + line * 11.0f + sinf(tt * 4.6f + time * 0.18f + line * 1.4f) * (12.0f - line * 2.0f)
-                     + tt * 14.0f;
-            xy[p * 2] = px;
-            xy[p * 2 + 1] = py;
-            colors[p] = is_default ? RGBA(56, 128, 214, 52 - line * 14)
-                      : cur->ink   ? COLOR_ALPHA(cur->ink->border_hi, 52 - line * 14)
-                                   : COLOR_ALPHA(cur->accent, 48 - line * 12);
+        for (int line = 0; line < 2; line++) {
+            for (int p = 0; p < 24; p++) {
+                float px = p * (SCREEN_W / 23.0f);
+                float tt = px / SCREEN_W;
+                float py = 212.0f + line * 11.0f + sinf(tt * 4.6f + time * 0.18f + line * 1.4f) * (12.0f - line * 2.0f)
+                         + tt * 14.0f;
+                xy[p * 2] = px;
+                xy[p * 2 + 1] = py;
+                colors[p] = is_default ? RGBA(56, 128, 214, 52 - line * 14)
+                          : cur->ink   ? COLOR_ALPHA(cur->ink->border_hi, 52 - line * 14)
+                                       : COLOR_ALPHA(cur->accent, 48 - line * 12);
+            }
+            gfx_stroke(xy, colors, 24, 2.0f - line * 0.5f);
         }
-        gfx_stroke(xy, colors, 24, 2.0f - line * 0.5f);
     }
 
-    u32 watermark = is_default ? RGBA(126, 158, 200, 19)
-                  : cur->ink   ? COLOR_ALPHA(cur->ink->shadow, 26)
-                               : COLOR_ALPHA(cur->accent, 22);
-    draw_ps_watermark(watermark);
+    if (g_backdrop_fx & 2) {
+        u32 watermark = is_default ? RGBA(126, 158, 200, 19)
+                      : cur->ink   ? COLOR_ALPHA(cur->ink->shadow, 26)
+                                   : COLOR_ALPHA(cur->accent, 22);
+        draw_ps_watermark(watermark);
+    }
 }
 
 static void draw_background(Ui *ui)
@@ -3369,7 +3532,7 @@ static void draw_background(Ui *ui)
      * tonas in ovanpå när "Spelens bilder i bakgrunden" (g_theme_art) är aktiverat. */
     if (!ui->bg_cur || (ui->bg_fade < 1 && !ui->bg_old)) {
         if (calm_bg)
-            ui_draw_calm_backdrop(theme_cur(), ui->time, ui->accent, 1);
+            ui_draw_calm_backdrop(theme_cur(), g_reduce_motion ? 0.0f : ui->time, ui->accent, 1);
         else
             draw_spotlight(ui->accent, ui->time);
     }
@@ -3446,22 +3609,6 @@ static void format_time(char *out, int size, float sec)
     snprintf(out, size, "%d:%02d", t / 60, t % 60);
 }
 
-/* Lokal tid. På en PSP-1000 med ARK-4 kan sceRtcGetCurrentClockLocalTime ge fel efter att
- * batteriet tagits ur, fast XMB visar rätt tid – räkna då själv med systemets tidszon
- * och sommartid, och i sista hand den råa klockan. */
-static int read_clock(ScePspDateTime *now)
-{
-    if (sceRtcGetCurrentClockLocalTime(now) >= 0)
-        return 1;
-    int tz = 0, dst = 0;
-    sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_TIMEZONE, &tz); /* minuter från UTC */
-    sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_DAYLIGHTSAVINGS, &dst);
-    if (sceRtcGetCurrentClock(now, tz + (dst ? 60 : 0)) >= 0)
-        return 1;
-    u64 tick;
-    return sceRtcGetCurrentTick(&tick) >= 0 && sceRtcSetTick(now, &tick) >= 0;
-}
-
 /* blandar två färger (RGB), t = 0 → a, 1 → b, helt ogenomskinlig */
 static u32 mix(u32 a, u32 b, float t)
 {
@@ -3500,8 +3647,8 @@ static void draw_icon(const unsigned char *alpha, Texture **tex, float cx, float
 void ui_draw_mask_icon(int id, float cx, float cy, u32 c)
 {
     static const unsigned char *const masks[UI_ICON_COUNT] = {
-        ICON_CAT_PSP5, ICON_CAT_THEME, ICON_CAT_PERF, ICON_CAT_SYSTEM, ICON_CAT_PLUGINS, ICON_CAT_POWER,
-        ICON_CAT_ABOUT_PS, ICON_CC_USB, ICON_CC_GEAR,
+        ICON_CAT_PSP5, ICON_CAT_THEME, ICON_CAT_CUSTOMIZE, ICON_CAT_PERF, ICON_CAT_SYSTEM, ICON_CAT_PLUGINS,
+        ICON_CAT_POWER, ICON_CAT_ABOUT_PS, ICON_CC_USB, ICON_CC_GEAR,
         ICON_MEDIA_IMAGE, ICON_MEDIA_MUSIC, ICON_MEDIA_VIDEO, ICON_LIBRARY_GAME
     };
     if (id < 0 || id >= UI_ICON_COUNT)
@@ -3543,15 +3690,6 @@ static void draw_tab_icon(int idx, float cx, float cy, u32 c)
     };
     if (idx >= 0 && idx < 4)
         draw_icon(icons[idx], &s_tab_tex[idx], cx, cy, c);
-}
-
-static int top_nav_group(int tab)
-{
-    if (tab == TAB_GAMES) return 0;
-    if (tab == TAB_APPS) return 1;
-    if (tab == TAB_LIBRARY) return 2;
-    if (tab == TAB_MEDIA || tab == TAB_MUSIC || tab == TAB_PICTURES || tab == TAB_VIDEO) return 3;
-    return -1;
 }
 
 static void ui_draw_top_bar_transition(int active_tab, int previous_tab, float progress, int in_settings,
@@ -3625,6 +3763,12 @@ static void ui_draw_top_bar_transition(int active_tab, int previous_tab, float p
     int direction = current_group >= 0 && previous_group >= 0 && current_group < previous_group ? -1 : 1;
     float from_cursor = 14.0f, to_cursor = 14.0f;
     for (int k = 0; k < 4; k++) {
+        if (!top_group_visible(k)) {
+            from_x[k] = from_cursor;
+            to_x[k] = to_cursor;
+            from_w[k] = to_w[k] = 0.0f;
+            continue;
+        }
         int from_active = previous_group == k;
         int to_active = current_group == k;
         from_x[k] = from_cursor;
@@ -3640,6 +3784,8 @@ static void ui_draw_top_bar_transition(int active_tab, int previous_tab, float p
     u32 active_ic = t->ink ? t->ink->sel_ink : RGBA(255, 255, 255, 255);
     u32 active_tx = THEME_INK(t, sel_ink, TEXT_MAIN);
     for (int k = 0; k < 4; k++) {
+        if (!top_group_visible(k))
+            continue;
         float selected = current_group == k ? (previous_group == k ? 1.0f : p)
                                              : previous_group == k ? 1.0f - p : 0.0f;
         float item_x = lerpf(from_x[k], to_x[k], p);
@@ -3808,7 +3954,8 @@ static void draw_row(Ui *ui)
     float art_a = ui_art_alpha(ui);
     float launch = ui->launch < 0 || ui->launch_from_popup ? 0 : smooth(ui->launch);
     float row_alpha = ui->intro * smooth(ui->tab_anim);
-    int total = v->count > 0 ? v->count + 1 : 0; /* +1 för Spelbibliotek-kortet längst till höger */
+    int has_lib = row_has_library_card(ui->tab, v->count);
+    int total = has_lib ? v->count + 1 : v->count; /* +1 för Spelbibliotek-kortet längst till höger */
     int first = (int)floorf(ui->pos) - 2, last = (int)floorf(ui->pos) + 8;
     if (first < 0) first = 0;
     if (last > total - 1) last = total - 1;
@@ -3837,7 +3984,7 @@ static void draw_row(Ui *ui)
             }
             if (x > SCREEN_W || x + w < 0 || alpha <= 0.01f)
                 continue;
-            if (p == v->count) {
+            if (has_lib && p == v->count) {
                 draw_library_card(ui, x, y, w, h, focus, alpha);
                 continue;
             }
@@ -4011,9 +4158,11 @@ static void draw_games_redesign(Ui *ui)
     if (!v->count)
         return;
 
+    int has_lib = row_has_library_card(ui->tab, v->count);
+    int max_sel = has_lib ? v->count : v->count - 1;
     int sel = ui->sel[ui->tab];
     if (sel < 0) sel = 0;
-    if (sel > v->count) sel = v->count;
+    if (sel > max_sel) sel = max_sel;
     if (ui->cat[ui->tab] > 0) {
         const char *ct = cat_title(ui->cat[ui->tab]);
         float cw = text_width(0.46f, 0, ct) + 14;
@@ -4025,7 +4174,7 @@ static void draw_games_redesign(Ui *ui)
                   with_alpha(THEME_INK(th, pill_ink, TEXT_MAIN), ui_a), ALIGN_LEFT, ct);
     }
 
-    int total = v->count + 1; /* +1 för Spelbibliotek-kortet längst till höger */
+    int total = has_lib ? v->count + 1 : v->count; /* +1 för Spelbibliotek-kortet längst till höger */
     int first = (int)floorf(ui->pos) - 1, last = (int)floorf(ui->pos) + 4;
     if (first < 0) first = 0;
     if (last > total - 1) last = total - 1;
@@ -4062,12 +4211,12 @@ static void draw_games_redesign(Ui *ui)
             }
             if ((p != sel || launch <= 0.0f) && (x > SCREEN_W || x + w < -8.0f || alpha <= 0.01f))
                 continue;
-            int lib_card = p == v->count;
+            int lib_card = has_lib && p == v->count;
             draw_games_card(ui, lib_card ? -1 : v->idx[p], lib_card, x, y, w, h, r, focus, alpha, ring_a, art_a);
         }
     }
 
-    int is_library = sel == v->count;
+    int is_library = has_lib && sel == v->count;
     int selected = is_library ? -1 : v->idx[sel];
     float la = smooth(ui->label_anim);
     const char *raw_title = is_library ? L(S_TAB_LIBRARY) : ui->list->items[selected].title;
@@ -4166,7 +4315,7 @@ static void draw_details(Ui *ui)
     u32 dim_col = ink_over_art(th, th->ink ? th->ink->text_dim : TEXT_DIM, TEXT_DIM, art_a);
 
     /* Spelbibliotek-kortet längst till höger i Spel-raden */
-    if (ui->tab == TAB_GAMES && view(ui)->count > 0 && ui->sel[TAB_GAMES] == view(ui)->count) {
+    if (ui->tab == TAB_GAMES && row_has_library_card(ui->tab, view(ui)->count) && ui->sel[TAB_GAMES] == view(ui)->count) {
         float la = smooth(ui->label_anim);
         text_draw(SMALL_X + (1 - la) * 8, LABEL_Y, ui->label_size, 0, with_alpha(title_col, la * fade),
                   ALIGN_LEFT, ui->label);
@@ -4274,9 +4423,11 @@ static void draw_media_row(Ui *ui)
     const Theme *th = theme_cur();
     float art_a = ui_art_alpha(ui);
     float row_alpha = ui->intro * smooth(ui->tab_anim);
+    int kinds[3];
+    int nm = media_visible_kinds(kinds);
     int nearest = (int)floorf(ui->pos + 0.5f);
     for (int pass = 0; pass < 2; pass++) {
-        for (int p = 2; p >= 0; p--) {
+        for (int p = nm - 1; p >= 0; p--) {
             if ((p == nearest) != (pass == 1))
                 continue;
             float d = p - ui->pos;
@@ -4284,7 +4435,7 @@ static void draw_media_row(Ui *ui)
             card_geometry(d, &x, &w, &h, &y);
             float focus = 1 - clampf(fabsf(d), 0, 1);
             float alpha = row_alpha * (d < -0.5f ? clampf(1.5f + d, 0, 1) : 1);
-            draw_media_card(p, x, y, w, h, focus, alpha);
+            draw_media_card(kinds[p], x, y, w, h, focus, alpha);
         }
     }
 
@@ -4296,16 +4447,17 @@ static void draw_media_row(Ui *ui)
 
     static const char *const badges[3] = { "MP3", "IMG", "VIDEO" };
     int counts[3] = { music_count(), s_npics, s_nvids };
-    int sel = clampf(ui->sel[TAB_MEDIA], 0, 2);
-    const char *badge = badges[sel];
+    int sel = clampf(ui->sel[TAB_MEDIA], 0, nm - 1);
+    int kind = kinds[sel];
+    const char *badge = badges[kind];
     float bw = text_width(0.5f, 1, badge) + 12, y = 206;
     gfx_round_rect(MARGIN, y, bw, 15, 3, with_alpha(THEME_INK(th, pill_fill, LIGHT), 0.92f * row_alpha));
     text_draw(MARGIN + bw / 2, y + 11, 0.5f, 1, with_alpha(THEME_INK(th, pill_ink, DARK), row_alpha), ALIGN_CENTER, badge);
     char cnt[32];
-    if (sel > 0 && media_loading())
+    if (kind > 0 && media_loading())
         snprintf(cnt, sizeof(cnt), "...");
     else
-        snprintf(cnt, sizeof(cnt), "%d", counts[sel]);
+        snprintf(cnt, sizeof(cnt), "%d", counts[kind]);
     text_draw(MARGIN + bw + 8, y + 11.5f, 0.62f, 0, with_alpha(dim_col, row_alpha), ALIGN_LEFT, cnt);
 }
 
@@ -4420,20 +4572,42 @@ static const char *hints_confirm_label(const Ui *ui)
     if (ui->tab == TAB_LIBRARY && cnt > 0)
         return L(S_F_OPEN);
     if ((ui->tab == TAB_GAMES || ui->tab == TAB_APPS) && cnt > 0 && !ui->moving)
-        return ui->sel[ui->tab] == cnt ? L(S_F_OPEN) : L(S_LAUNCH);
+        return (row_has_library_card(ui->tab, cnt) && ui->sel[ui->tab] == cnt) ? L(S_F_OPEN) : L(S_LAUNCH);
+    return NULL;
+}
+
+static const char *hints_triangle_label(const Ui *ui, int figma)
+{
+    if (!figma || ui->tab == TAB_MUSIC || (ui->moving && (ui->tab == TAB_GAMES || ui->tab == TAB_APPS)))
+        return NULL;
+    if (g_btn_triangle == 0)
+        return L(S_SEARCH);
+    if (g_btn_triangle == 1)
+        return L(S_SETTINGS);
+    return NULL;
+}
+
+static const char *hints_select_label(const Ui *ui)
+{
+    if (ui->moving)
+        return NULL;
+    if (g_btn_select == 0 && (ui->tab == TAB_GAMES || ui->tab == TAB_LIBRARY))
+        return L(S_CATEGORIES);
+    if (g_btn_select == 1 && (ui->tab == TAB_GAMES || ui->tab == TAB_APPS || ui->tab == TAB_LIBRARY || ui->tab == TAB_MEDIA))
+        return L(S_TAB_MUSIC);
     return NULL;
 }
 
 static float hints_total_width(const Ui *ui)
 {
     int figma = ui->tab == TAB_GAMES || ui->tab == TAB_APPS || ui->tab == TAB_LIBRARY || ui->tab == TAB_MEDIA || ui->tab == TAB_MUSIC;
-    int show_settings = figma && ui->tab != TAB_MUSIC && !(ui->moving && (ui->tab == TAB_GAMES || ui->tab == TAB_APPS));
-    int show_categories = !ui->moving && (ui->tab == TAB_GAMES || ui->tab == TAB_LIBRARY);
+    const char *tri = hints_triangle_label(ui, figma);
+    const char *sel = hints_select_label(ui);
     const char *conf = hints_confirm_label(ui);
     float base = figma ? hints_width_for(0.56f) : hints_width();
-    float sw = show_settings ? 29.0f + text_width(0.56f, 0, L(S_SETTINGS)) : 0.0f;
+    float sw = tri ? 29.0f + text_width(0.56f, 0, tri) : 0.0f;
     float cw = conf ? 29.0f + text_width(0.56f, 0, conf) : 0.0f;
-    float catw = show_categories ? 12.0f + key_cap_width("SELECT") + 5.0f + text_width(0.56f, 0, L(S_CATEGORIES)) : 0.0f;
+    float catw = sel ? 12.0f + key_cap_width("SELECT") + 5.0f + text_width(0.56f, 0, sel) : 0.0f;
     return base + sw + catw + cw;
 }
 
@@ -4444,8 +4618,8 @@ static void draw_hints(Ui *ui)
     float a = ui->intro * (ui->launch < 0 ? 1 : 1 - smooth(ui->launch * 2));
     const char *tab = L(S_HINT_TAB);
     int figma = ui->tab == TAB_GAMES || ui->tab == TAB_APPS || ui->tab == TAB_LIBRARY || ui->tab == TAB_MEDIA || ui->tab == TAB_MUSIC;
-    int show_settings = figma && ui->tab != TAB_MUSIC && !(ui->moving && (ui->tab == TAB_GAMES || ui->tab == TAB_APPS));
-    int show_categories = !ui->moving && (ui->tab == TAB_GAMES || ui->tab == TAB_LIBRARY);
+    const char *tri = hints_triangle_label(ui, figma);
+    const char *sel = hints_select_label(ui);
     const char *conf = hints_confirm_label(ui);
     float tab_sz = figma ? 0.56f : 0.60f;
     float w = hints_total_width(ui);
@@ -4465,20 +4639,20 @@ static void draw_hints(Ui *ui)
     x += key_cap(x, y, "L", a) + 2.0f;
     x += key_cap(x, y, "R", a) + 6.0f;
     text_draw(x, y + 4.5f, tab_sz, 0, label_col, ALIGN_LEFT, tab);
-    if (show_settings) {
+    if (tri) {
         x += text_width(tab_sz, 0, tab) + 12.0f;
         theme_button(t, x + 6.5f, y, 6.5f, BTN_TRIANGLE, on_dark,
                      with_alpha(LIGHT, 0.96f * a), with_alpha(DARK, a));
-        text_draw(x + 17.0f, y + 4.5f, 0.56f, 0, label_col, ALIGN_LEFT, L(S_SETTINGS));
-        x += 17.0f + text_width(0.56f, 0, L(S_SETTINGS));
-    } else if (conf || show_categories) {
+        text_draw(x + 17.0f, y + 4.5f, 0.56f, 0, label_col, ALIGN_LEFT, tri);
+        x += 17.0f + text_width(0.56f, 0, tri);
+    } else if (conf || sel) {
         x += text_width(tab_sz, 0, tab);
     }
-    if (show_categories) {
+    if (sel) {
         x += 12.0f;
         x += key_cap(x, y, "SELECT", a) + 5.0f;
-        text_draw(x, y + 4.5f, 0.56f, 0, label_col, ALIGN_LEFT, L(S_CATEGORIES));
-        x += text_width(0.56f, 0, L(S_CATEGORIES));
+        text_draw(x, y + 4.5f, 0.56f, 0, label_col, ALIGN_LEFT, sel);
+        x += text_width(0.56f, 0, sel);
     }
     if (conf) {
         x += 12.0f;
@@ -6298,17 +6472,44 @@ void ui_standby_open(Ui *ui)
     ui->sb_power_anim = 0;
     ui->sb_step_dir = 0;
     ui->sb_step_time = 0;
+    ui->sb_sleep_preset = 0;
+    ui->sb_sleep_timer = 0;
+    ui->sb_idle = 0;
+    ui->sb_hint_alpha = 1.0f;
+    ui->seek_dir = 0;
+    ui->seeking = 0;
+    ui->seek_show = 0;
+}
+
+static int standby_tick_sleep_timer(Ui *ui, float dt)
+{
+    if (ui->sb_sleep_timer <= 0.0f)
+        return 0;
+    ui->sb_sleep_timer -= dt;
+    if (ui->sb_sleep_timer <= 0.0f) {
+        ui->sb_sleep_timer = 0.0f;
+        ui->sb_sleep_preset = 0;
+        if (music_state() == MUSIC_PLAYING)
+            music_toggle_pause();
+        return 1;
+    }
+    return 0;
 }
 
 /* [medhatk] Process input & animations in Standby Screen:
- * - Only HOME unlocks (SB_UNLOCK); Triangle toggles the Power panel (Sleep / Shut down).
- * - Confirm plays/pauses music; Left/Right skips tracks when music is loaded.
- * - Shut down requires a second confirm press within 3s to avoid accidental power-off. */
+ * - Only HOME unlocks (SB_UNLOCK); Triangle toggles the Power panel (Screen Off / Sleep / Shut down / Sleep Timer).
+ * - Confirm plays/pauses music; Left/Right short-tap skips tracks, hold seeks; Square toggles Shuffle.
+ * - Up/Down adjusts system volume; L/R adjusts screen brightness; SELECT enters Pocket Screen-Off mode. */
 int ui_standby_update(Ui *ui, const UiInput *in, float dt)
 {
+    float anim_mul = g_reduce_motion ? 3.5f : 1.0f;
     ui->time += dt;
     ui->sb_time += dt;
-    ui->sb_power_anim = clampf(ui->sb_power_anim + (ui->sb_power_open ? 7.0f : -8.0f) * dt, 0, 1);
+    ui->sb_power_anim = clampf(ui->sb_power_anim + (ui->sb_power_open ? 7.0f : -8.0f) * anim_mul * dt, 0, 1);
+    if (ui->toast_time > 0)
+        ui->toast_time -= dt;
+    if (ui->seek_show > 0)
+        ui->seek_show -= dt;
     if (ui->sb_step_time > 0) {
         ui->sb_step_time -= dt;
         if (ui->sb_step_time <= 0)
@@ -6318,6 +6519,24 @@ int ui_standby_update(Ui *ui, const UiInput *in, float dt)
     update_cover(ui, dt);
     if (music_needs_cjk())
         font_ensure_cjk();
+
+    if (standby_tick_sleep_timer(ui, dt))
+        return SB_SLEEP;
+
+    /* Auto-hide bottom hint bar after 5s of inactivity; fade back in on any button/stick activity */
+    {
+        int sb_active = (in->held & ~PSP_CTRL_HOLD) || in->pressed ||
+                        in->lx < 60 || in->lx > 196 || in->ly < 60 || in->ly > 196;
+        if (sb_active || ui->sb_power_open)
+            ui->sb_idle = 0.0f;
+        else
+            ui->sb_idle += dt;
+        float target = ui->sb_idle >= 5.0f ? 0.0f : 1.0f;
+        if (target > ui->sb_hint_alpha)
+            ui->sb_hint_alpha = clampf(ui->sb_hint_alpha + dt * 6.0f * anim_mul, 0.0f, 1.0f);
+        else if (target < ui->sb_hint_alpha)
+            ui->sb_hint_alpha = clampf(ui->sb_hint_alpha - dt * 1.5f * anim_mul, 0.0f, 1.0f);
+    }
 
     if (ui->sb_confirm) {
         ui->sb_confirm_time += dt;
@@ -6332,6 +6551,7 @@ int ui_standby_update(Ui *ui, const UiInput *in, float dt)
         return SB_NONE;
 
     if (in->pressed & PSP_CTRL_HOME) {
+        ui->seek_dir = ui->seeking = 0;
         sound_play(SND_SIDE_OUT);
         return SB_UNLOCK;
     }
@@ -6339,11 +6559,12 @@ int ui_standby_update(Ui *ui, const UiInput *in, float dt)
     u32 ok = ui->confirm_circle ? PSP_CTRL_CIRCLE : PSP_CTRL_CROSS;
     u32 back = ui->confirm_circle ? PSP_CTRL_CROSS : PSP_CTRL_CIRCLE;
 
-    /* [medhatk] Power overlay active: navigate between Sleep (0) and Shut down (1) */
+    /* [medhatk] Power overlay active: navigate between Screen Off (0), Sleep (1), Shut down (2), and Sleep Timer (3) */
     if (ui->sb_power_open) {
+        ui->seek_dir = ui->seeking = 0;
         int move = step_input(ui, in, dt, 0);
         if (move) {
-            ui->sb_power_sel ^= 1;
+            ui->sb_power_sel = (ui->sb_power_sel + (move > 0 ? 1 : -1) + 4) % 4;
             ui->sb_confirm = 0;
             ui->sb_confirm_time = 0;
             sound_play(SND_MOVE);
@@ -6355,8 +6576,23 @@ int ui_standby_update(Ui *ui, const UiInput *in, float dt)
             sound_play(SND_CLOSE);
         } else if (in->pressed & ok) {
             if (ui->sb_power_sel == 0) {
+                ui->sb_power_open = 0;
+                ui->sb_power_anim = 0;
+                ui->sb_confirm = 0;
+                ui->sb_confirm_time = 0;
+                sound_play(SND_CLOSE);
+                return SB_SCREEN_OFF;
+            }
+            if (ui->sb_power_sel == 1) {
                 sound_play(SND_SELECT);
                 return SB_SLEEP;
+            }
+            if (ui->sb_power_sel == 3) {
+                static const int TIMER_MINS[4] = { 0, 15, 30, 60 };
+                ui->sb_sleep_preset = (ui->sb_sleep_preset + 1) % 4;
+                ui->sb_sleep_timer = (float)(TIMER_MINS[ui->sb_sleep_preset] * 60);
+                sound_play(ui->sb_sleep_preset ? SND_TOGGLE : SND_TOGGLE_OFF);
+                return SB_NONE;
             }
             if (!ui->sb_confirm) {
                 ui->sb_confirm = 1;
@@ -6370,15 +6606,70 @@ int ui_standby_update(Ui *ui, const UiInput *in, float dt)
         return SB_NONE;
     }
 
-    /* [medhatk] Main lock-screen shortcuts: Triangle = Power menu, OK = play/pause, Left/Right = track skip */
-    if (in->pressed & PSP_CTRL_TRIANGLE) {
+    /* [medhatk] Main lock-screen shortcuts: SELECT = Screen Off, Triangle = Power menu,
+     * Square = Shuffle, Up/Down = Volume, L/R = Brightness, OK = play/pause, Left/Right = skip/seek */
+    if (in->pressed & PSP_CTRL_SELECT) {
+        ui->seek_dir = ui->seeking = 0;
+        sound_play(SND_CLOSE);
+        return SB_SCREEN_OFF;
+    } else if (in->pressed & PSP_CTRL_TRIANGLE) {
+        ui->seek_dir = ui->seeking = 0;
         ui->sb_power_open = 1;
-        ui->sb_power_sel = 0;
+        ui->sb_power_sel = 1; /* center: Sleep (Left = Screen Off, Right = Shut down) */
         ui->sb_confirm = 0;
         ui->sb_confirm_time = 0;
         sound_play(SND_OPEN);
-    } else if (in->pressed & ok) {
-        if (music_current() >= 0 && music_state() != MUSIC_STOPPED) {
+        return SB_NONE;
+    }
+
+    if (in->pressed & PSP_CTRL_SQUARE) {
+        g_shuffle ^= 1;
+        config_save(g_data_dir);
+        ui_toast(ui, L(g_shuffle ? S_SHUFFLE_ON : S_SHUFFLE_OFF));
+        sound_play(g_shuffle ? SND_TOGGLE : SND_TOGGLE_OFF);
+    }
+
+    /* Up/Down adjusts system volume (0..30); osd_update() displays the volume bar automatically */
+    {
+        UiInput vert = *in;
+        vert.held &= ~(PSP_CTRL_LEFT | PSP_CTRL_RIGHT);
+        vert.lx = 128;
+        int vmove = step_input(ui, &vert, dt, 1);
+        if (vmove == -2 || vmove == 2) {
+            int vol = sys_volume();
+            if (vol >= 0 && vol <= 30) {
+                int nv = vol + (vmove < 0 ? 1 : -1);
+                if (nv < 0) nv = 0;
+                if (nv > 30) nv = 30;
+                if (nv != vol)
+                    sys_set_volume(nv);
+            }
+        }
+    }
+
+    /* L/R adjusts display brightness (0..3 -> 1..4) */
+    if (in->pressed & (PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER)) {
+        int br = sys_brightness();
+        if (br >= 0 && br <= 3) {
+            int step = (in->pressed & PSP_CTRL_RTRIGGER) ? 1 : -1;
+            int nb = br + step;
+            if (nb < 0) nb = 0;
+            if (nb > 3) nb = 3;
+            if (nb != br) {
+                int now = sys_set_brightness(nb);
+                if (now >= 0)
+                    nb = now;
+                char msg[48];
+                snprintf(msg, sizeof(msg), "%s: %d / 4", L(S_BRIGHTNESS), nb + 1);
+                ui_toast(ui, msg);
+                sound_play(step > 0 ? SND_SLIDER_UP : SND_SLIDER_DN);
+            }
+        }
+    }
+
+    int has_track = music_current() >= 0 && music_state() != MUSIC_STOPPED;
+    if (in->pressed & ok) {
+        if (has_track) {
             music_toggle_pause();
             sound_play(SND_MUSIC_ACT);
         } else if (music_count()) {
@@ -6387,62 +6678,206 @@ int ui_standby_update(Ui *ui, const UiInput *in, float dt)
         } else {
             sound_play(SND_ERROR);
         }
-    } else if (music_current() >= 0) {
-        if (in->pressed & PSP_CTRL_LEFT) {
-            music_prev();
-            ui->sb_step_dir = -1;
+    }
+
+    /* Left/Right: short press skips prev/next track, hold scrubs (seek) just like Music tab */
+    int dir = (in->held & PSP_CTRL_RIGHT) ? 1 : (in->held & PSP_CTRL_LEFT) ? -1 : 0;
+    if (dir && has_track) {
+        if (dir != ui->seek_dir) {
+            ui->seek_dir = dir;
+            ui->seek_held = 0;
+            ui->seeking = 0;
+        }
+        ui->seek_held += dt;
+        float dur = music_duration();
+        if (!ui->seeking && ui->seek_held >= SEEK_HOLD && dur > 0) {
+            ui->seeking = 1;
+            ui->seek_pos = music_elapsed();
+        }
+        if (ui->seeking) {
+            float speed = ui->seek_held < 1.5f ? 8.0f : ui->seek_held < 3.0f ? 20.0f : 45.0f;
+            ui->seek_pos = clampf(ui->seek_pos + dir * speed * dt, 0.0f, dur > 1.0f ? dur - 1.0f : 0.0f);
+        }
+    } else if (ui->seek_dir) {
+        if (ui->seeking && has_track) {
+            music_seek(ui->seek_pos);
+            ui->seek_show = 0.5f;
+        } else if (has_track) {
+            if (ui->seek_dir > 0)
+                music_next();
+            else
+                music_prev();
+            ui->sb_step_dir = ui->seek_dir;
             ui->sb_step_time = 0.22f;
             sound_play(SND_MUSIC_ACT);
-        } else if (in->pressed & PSP_CTRL_RIGHT) {
+        }
+        ui->seek_dir = 0;
+        ui->seeking = 0;
+    }
+    return SB_NONE;
+}
+
+/* [medhatk] Pocket / Screen-Off mode inside Standby:
+ * Keeps music playback, Sleep Timer countdown & blind controls active (OK = play/pause,
+ * Left/Right/L/R = prev/next, Up/Down = volume) without waking the display;
+ * returns SB_SLEEP if Sleep Timer expires, SB_UNLOCK to wake the display, or SB_NONE. */
+int ui_standby_dark_update(Ui *ui, const UiInput *in, float dt)
+{
+    media_poll(ui);
+    if (standby_tick_sleep_timer(ui, dt))
+        return SB_SLEEP;
+    if (in->pressed & (PSP_CTRL_HOME | PSP_CTRL_SELECT | PSP_CTRL_TRIANGLE))
+        return SB_UNLOCK;
+    if (in->pressed & (PSP_CTRL_UP | PSP_CTRL_DOWN)) {
+        int vol = sys_volume();
+        if (vol >= 0 && vol <= 30) {
+            int nv = vol + ((in->pressed & PSP_CTRL_UP) ? 1 : -1);
+            if (nv < 0) nv = 0;
+            if (nv > 30) nv = 30;
+            if (nv != vol)
+                sys_set_volume(nv);
+        }
+    }
+    u32 ok = ui->confirm_circle ? PSP_CTRL_CIRCLE : PSP_CTRL_CROSS;
+    if (in->pressed & ok) {
+        if (music_current() >= 0 && music_state() != MUSIC_STOPPED) {
+            music_toggle_pause();
+            sound_play(SND_MUSIC_ACT);
+        } else if (music_count()) {
+            music_play(ui->music_sel);
+            sound_play(SND_MUSIC_ACT);
+        }
+    } else if (music_current() >= 0) {
+        if (in->pressed & (PSP_CTRL_LEFT | PSP_CTRL_LTRIGGER)) {
+            music_prev();
+            sound_play(SND_MUSIC_ACT);
+        } else if (in->pressed & (PSP_CTRL_RIGHT | PSP_CTRL_RTRIGGER)) {
             music_next();
-            ui->sb_step_dir = 1;
-            ui->sb_step_time = 0.22f;
             sound_play(SND_MUSIC_ACT);
         }
     }
     return SB_NONE;
 }
 
-/* [medhatk] Render one Standby Screen frame using the active theme or custom wallpaper */
+static void draw_screen_off_glyph(float cx, float cy, u32 fg)
+{
+    /* Rounded display frame + stand + diagonal slash */
+    gfx_ring(cx - 8.5f, cy - 6.5f, 17.0f, 11.5f, 2.2f, fg);
+    gfx_rect(cx - 4.0f, cy + 6.5f, 8.0f, 1.5f, fg);
+    float slash[4] = { cx - 7.0f, cy + 5.5f, cx + 7.0f, cy - 6.5f };
+    u32 cols[2] = { fg, fg };
+    gfx_stroke(slash, cols, 2, 1.8f);
+}
+
+static void draw_timer_glyph(float cx, float cy, float r, u32 fg)
+{
+    gfx_ring(cx - r, cy - r, r * 2.0f, r * 2.0f, r, fg);
+    gfx_rect(cx - r * 0.36f, cy - r - 2.2f, r * 0.72f, 1.4f, fg);
+    float hands[6] = { cx, cy - r * 0.55f, cx, cy, cx + r * 0.45f, cy + r * 0.15f };
+    u32 cols[3] = { fg, fg, fg };
+    gfx_stroke(hands, cols, 3, r > 6.0f ? 1.7f : 1.3f);
+}
+
+/* [medhatk] Render one Standby Screen frame using the active theme, custom wallpaper, or album cover art */
 void ui_draw_standby(Ui *ui)
 {
     const Theme *th = theme_cur();
-    float art_a = g_wallpaper[0] ? 1.0f : 0.0f;
+    int cur = music_current(), mstate = music_state();
+    const Track *tr = cur >= 0 ? music_track(cur) : NULL;
+    int has_music = tr && mstate != MUSIC_STOPPED;
+    int has_cover_bg = has_music && ui->cover && ui->cover_for == cur && ui->cover->w > 0 && ui->cover->h > 0;
+    float cover_a = has_cover_bg ? smooth(ui->cover_fade) : 0.0f;
+    float art_a = fmaxf(g_wallpaper[0] ? 1.0f : 0.0f, cover_a);
+
     gfx_begin(THEME_INK(th, panel_alt, CLEAR_COLOR));
-    ui_draw_calm_backdrop(th, ui->time * 0.3f, ui->accent, 1);
+    ui_draw_calm_backdrop(th, g_reduce_motion ? 0.0f : ui->time * 0.3f, ui->accent, 1);
+
+    /* Album cover ambient backdrop (center-cropped aspect-fill with soft dark scrim & vignette) */
+    if (has_cover_bg && cover_a > 0.01f) {
+        float tw = (float)ui->cover->w, th_px = (float)ui->cover->h;
+        float sx = 0.0f, sy = 0.0f, sw = tw, sh = th_px;
+        float scr_ar = (float)SCREEN_W / (float)SCREEN_H;
+        float tex_ar = tw / th_px;
+        if (tex_ar > scr_ar) {
+            sw = th_px * scr_ar;
+            sx = (tw - sw) * 0.5f;
+        } else {
+            sh = tw / scr_ar;
+            sy = (th_px - sh) * 0.5f;
+        }
+        gfx_tex_sub(ui->cover, sx, sy, sw, sh, 0.0f, 0.0f, SCREEN_W, SCREEN_H,
+                    RGBA(210, 210, 216, (int)(255 * cover_a)));
+        gfx_rect(0.0f, 0.0f, SCREEN_W, SCREEN_H, RGBA(8, 11, 18, (int)(145 * cover_a)));
+        gfx_gradient_v(0.0f, 0.0f, SCREEN_W, 96.0f, RGBA(4, 6, 12, (int)(135 * cover_a)), RGBA(4, 6, 12, 0));
+        gfx_gradient_v(0.0f, 176.0f, SCREEN_W, SCREEN_H - 176.0f, RGBA(4, 6, 12, 0), RGBA(4, 6, 12, (int)(160 * cover_a)));
+        gfx_gradient_h(0.0f, 0.0f, 240.0f, SCREEN_H, RGBA(4, 6, 12, (int)(70 * cover_a)), RGBA(4, 6, 12, 0));
+    }
 
     u32 clk_col = ink_over_art(th, th->ink ? th->ink->text : TEXT_MAIN, TEXT_MAIN, art_a);
     u32 dim_col = ink_over_art(th, th->ink ? th->ink->text_dim : TEXT_DIM, TEXT_DIM, art_a);
 
-    /* [medhatk] Battery percentage & icon in the top-right corner */
+    /* [medhatk] Cached battery status (polled once/sec) in the top-right corner */
+    u32 now_us = sceKernelGetSystemTimeLow();
+    static int s_sb_bat_init, s_sb_bat_exist, s_sb_bat_chg, s_sb_bat_lvl, s_sb_bat_mins;
+    static u32 s_sb_bat_us;
+    if (!s_sb_bat_init || (u32)(now_us - s_sb_bat_us) >= 1000000u) {
+        s_sb_bat_exist = scePowerIsBatteryExist();
+        s_sb_bat_chg = s_sb_bat_exist && scePowerIsBatteryCharging() > 0;
+        s_sb_bat_lvl = s_sb_bat_exist ? scePowerGetBatteryLifePercent() : -1;
+        s_sb_bat_mins = (g_battery == 2 && !s_sb_bat_chg) ? scePowerGetBatteryLifeTime() : -1;
+        s_sb_bat_us = now_us;
+        s_sb_bat_init = 1;
+    }
     float bx = SCREEN_W - 36.0f;
-    int battery = scePowerIsBatteryExist();
-    int charging = testrun_charging() >= 0 ? testrun_charging() : battery && scePowerIsBatteryCharging() > 0;
-    int level = testrun_battery() >= 0 ? testrun_battery() : battery ? scePowerGetBatteryLifePercent() : -1;
+    int charging = testrun_charging() >= 0 ? testrun_charging() : s_sb_bat_chg;
+    int level = testrun_battery() >= 0 ? testrun_battery() : s_sb_bat_lvl;
     char bat_info[12] = "";
-    if (level >= 0)
-        snprintf(bat_info, sizeof(bat_info), "%d%%", level);
+    if (level >= 0) {
+        int mins = (g_battery == 2 && !charging) ? s_sb_bat_mins : -1;
+        if (mins > 0)
+            snprintf(bat_info, sizeof(bat_info), "%d:%02d", mins / 60, mins % 60);
+        else
+            snprintf(bat_info, sizeof(bat_info), "%d%%", level);
+    }
     float iw = bat_info[0] ? text_width(0.58f, 0, bat_info) + 5.0f : 0.0f;
     if (bat_info[0])
         text_draw(bx - 5.0f, 24.0f, 0.58f, 0, with_alpha(dim_col, 0.95f), ALIGN_RIGHT, bat_info);
     draw_battery(bx, 15.0f, level, charging, ui->time, 0.95f, iw, th, art_a);
 
-    int cur = music_current(), mstate = music_state();
-    const Track *tr = cur >= 0 ? music_track(cur) : NULL;
-    int has_music = tr && mstate != MUSIC_STOPPED;
+    /* Subtle breathing emerald glow along the top edge while plugged in and charging */
+    float chg_pulse = g_reduce_motion ? 0.85f : (0.65f + 0.35f * sinf(ui->time * 1.8f));
+    if (charging) {
+        u32 chg_col = THEME_INK(th, ok, RGBA(76, 224, 138, 255));
+        gfx_gradient_v(0.0f, 0.0f, SCREEN_W, 24.0f,
+                       COLOR_ALPHA(chg_col, (int)(28 * chg_pulse)), COLOR_ALPHA(chg_col, 0));
+    }
+
+    /* Active Sleep Timer countdown badge in the top-left corner */
+    if (ui->sb_sleep_timer > 0.0f) {
+        int rem = (int)ceilf(ui->sb_sleep_timer);
+        char tbuf[16];
+        snprintf(tbuf, sizeof(tbuf), "%d:%02d", rem / 60, rem % 60);
+        u32 tcol = with_alpha(THEME_INK(th, toggle_on, th->accent), 0.95f);
+        draw_timer_glyph(MARGIN + 6.0f, 19.5f, 5.2f, tcol);
+        text_draw(MARGIN + 16.0f, 24.0f, 0.56f, 0, with_alpha(dim_col, 0.95f), ALIGN_LEFT, tbuf);
+    }
+
     const float music_card_w = 224.0f, music_card_h = 184.0f;
     const float music_card_x = SCREEN_W - 16.0f - music_card_w;
     const float music_card_y = 40.0f;
     const float clock_center_x = has_music ? (MARGIN + music_card_x - 16.0f) * 0.5f : SCREEN_W * 0.5f;
 
-    /* [medhatk] Large centered digital clock (with blinking colon) + date; shifts slightly up when music card is shown */
-    ScePspDateTime now;
-    if (read_clock(&now)) {
-        int tot_mins = (now.hour % 24) * 60 + (now.minute % 60) + dt_shift_minutes();
-        tot_mins %= 1440;
-        if (tot_mins < 0)
-            tot_mins += 1440;
-        int hour = tot_mins / 60, minute = tot_mins % 60;
+    /* [medhatk] Large centered digital clock (with blinking colon) + formatted date (respects DST & Date/Time format) */
+    static u32 s_sb_shown, s_sb_clk_us;
+    static int s_sb_clk_init;
+    if (!s_sb_clk_init || (u32)(now_us - s_sb_clk_us) >= 250000u) {
+        s_sb_shown = dt_now();
+        s_sb_clk_us = now_us;
+        s_sb_clk_init = 1;
+    }
+    if (s_sb_shown) {
+        int hour = 0, minute = 0, second = 0;
+        dt_unpack(s_sb_shown, NULL, NULL, NULL, &hour, &minute, &second);
         int is_12h = (g_dt_time == DT_TIME_12);
 
         char hh[4], mm[4], date[20];
@@ -6463,13 +6898,37 @@ void ui_draw_standby(Ui *ui)
         float cy = has_music ? 132.0f : 96.0f;
 
         text_draw(tx, cy, clk_sz, 0, clk_col, ALIGN_LEFT, hh);
-        text_draw(tx + hw, cy, clk_sz, 0, with_alpha(clk_col, (now.second & 1) ? 0.45f : 1.0f), ALIGN_LEFT, ":");
+        text_draw(tx + hw, cy, clk_sz, 0, with_alpha(clk_col, (second & 1) ? 0.45f : 1.0f), ALIGN_LEFT, ":");
         text_draw(tx + hw + cw, cy, clk_sz, 0, clk_col, ALIGN_LEFT, mm);
         if (is_12h)
             text_draw(tx + hw + cw + mw + ampm_gap, cy, ampm_sz, 0, with_alpha(clk_col, 0.80f), ALIGN_LEFT, ampm);
 
-        snprintf(date, sizeof(date), "%02d/%02d/%04d", now.day, now.month, now.year);
+        dt_date_text(date, sizeof(date), s_sb_shown);
         text_draw(clock_center_x, cy + 21.0f, 0.60f, 0, dim_col, ALIGN_CENTER, date);
+    }
+
+    /* Calm charging progress bar + halo + status label below the date when charging */
+    if (charging) {
+        float cy = has_music ? 132.0f : 96.0f;
+        float bar_w = has_music ? 116.0f : 148.0f;
+        float bar_x = clock_center_x - bar_w * 0.5f;
+        float bar_y = cy + 31.0f;
+        u32 chg_col = THEME_INK(th, ok, RGBA(76, 224, 138, 255));
+        u32 track = th->ink && !art_a ? COLOR_ALPHA(th->ink->panel_deep, 180) : RGBA(255, 255, 255, 38);
+        gfx_round_rect(bar_x, bar_y, bar_w, 3.0f, 1.5f, track);
+        float frac = level >= 0 ? clampf(level / 100.0f, 0.04f, 1.0f) : 1.0f;
+        float fill_w = bar_w * frac;
+        gfx_glow(bar_x, bar_y - 0.5f, fill_w, 4.0f, 5.0f, COLOR_ALPHA(chg_col, (int)(75 * chg_pulse)));
+        gfx_round_rect(bar_x, bar_y, fill_w, 3.0f, 1.5f, COLOR_ALPHA(chg_col, 235));
+        gfx_circle(bar_x + fill_w, bar_y + 1.5f, 2.2f, COLOR_ALPHA(chg_col, (int)(255 * chg_pulse)));
+
+        char chg_txt[48];
+        if (level >= 0)
+            snprintf(chg_txt, sizeof(chg_txt), "%d%%  ·  %s", level, L(S_ABOUT_CHARGING));
+        else
+            snprintf(chg_txt, sizeof(chg_txt), "%s", L(S_ABOUT_CHARGING));
+        float csz = text_fit(0.50f, 0.38f, 0, bar_w + 36.0f, chg_txt);
+        text_draw(clock_center_x, bar_y + 15.0f, csz, 0, COLOR_ALPHA(chg_col, 225), ALIGN_CENTER, chg_txt);
     }
 
     /* [medhatk] Now Playing card on the right, leaving the clock and date a clear column on the left. */
@@ -6485,6 +6944,11 @@ void ui_draw_standby(Ui *ui)
         gfx_glow(px + 8.0f, py + 6.0f, pw - 16.0f, ph - 12.0f, 14.0f,
                  COLOR_ALPHA(theme_toggle_on(th), 24));
         gfx_round_rect(px, py, pw, ph, 10.0f, panel_bg);
+
+        /* Shuffle indicator in the top-right corner of the Standby music card */
+        u32 shuf_on = th->ink ? th->ink->sym[THEME_SYM_CROSS] : th->accent;
+        u32 shuf_off = th->ink ? COLOR_ALPHA(th->ink->text_muted, 150) : RGBA(140, 152, 172, 75);
+        draw_shuffle(px + pw - 18.0f, py + 15.0f, g_shuffle ? shuf_on : shuf_off);
 
         /* [medhatk] Larger album cover thumbnail with note-icon fallback */
         float as = 92.0f, ax = px + (pw - as) * 0.5f, ay = py + 9.0f;
@@ -6514,8 +6978,9 @@ void ui_draw_standby(Ui *ui)
         text_draw(px + pw * 0.5f, ay + as + 25.0f, 0.43f, 0,
                   th->ink ? COLOR_ALPHA(th->ink->text_dim, 245) : RGBA(148, 163, 184, 235), ALIGN_CENTER, artist);
 
-        /* [medhatk] Playback progress bar, elapsed/duration timestamps, and [prev] [play/pause] [next] controls */
-        float el = music_elapsed(), du = music_duration();
+        /* [medhatk] Playback progress bar (with seek preview), timestamps, and [prev] [play/pause] [next] controls */
+        int seek = ui->seeking || ui->seek_show > 0;
+        float el = seek ? ui->seek_pos : music_elapsed(), du = music_duration();
         float pbw = pw - 24.0f, pbx = px + 12.0f, pby = py + ph - 46.0f;
         gfx_round_rect(pbx, pby, pbw, 2.5f, 1.25f,
                        th->ink ? COLOR_ALPHA(th->ink->panel_deep, 240) : RGBA(44, 56, 74, 220));
@@ -6523,7 +6988,7 @@ void ui_draw_standby(Ui *ui)
             float fw = fmaxf(2.5f, pbw * clampf(el / du, 0.0f, 1.0f));
             u32 bar = THEME_INK(th, toggle_on, th->accent);
             gfx_round_rect(pbx, pby, fw, 2.5f, 1.25f, with_alpha(bar, 0.96f));
-            gfx_circle(pbx + fw, pby + 1.25f, 2.5f, with_alpha(bar, 1.0f));
+            gfx_circle(pbx + fw, pby + 1.25f, ui->seeking ? 3.8f : 2.5f, with_alpha(bar, 1.0f));
         }
         char e[12], d[12];
         format_time(e, sizeof(e), el);
@@ -6534,72 +6999,113 @@ void ui_draw_standby(Ui *ui)
             text_draw(pbx + pbw, pby + 11.0f, 0.42f, 0, ts_col, ALIGN_RIGHT, d);
 
         float ctx = px + pw * 0.5f, cty = py + ph - 17.0f;
-        draw_transport_step(ctx - 32.0f, cty, -1, ui->sb_step_time > 0 && ui->sb_step_dir < 0, 1.0f);
+        int prev_hi = (ui->seeking && ui->seek_dir < 0) || (ui->sb_step_time > 0 && ui->sb_step_dir < 0);
+        int next_hi = (ui->seeking && ui->seek_dir > 0) || (ui->sb_step_time > 0 && ui->sb_step_dir > 0);
+        draw_transport_step(ctx - 32.0f, cty, -1, prev_hi, 1.0f);
         gfx_circle(ctx, cty, 9.5f, with_alpha(THEME_INK(th, pill_fill, LIGHT), 0.96f));
-        draw_play_glyph(ctx, cty, 5.6f, mstate == MUSIC_PLAYING, THEME_INK(th, pill_ink, DARK));
-        draw_transport_step(ctx + 32.0f, cty, 1, ui->sb_step_time > 0 && ui->sb_step_dir > 0, 1.0f);
+        u32 glyph_fg = THEME_INK(th, pill_ink, DARK);
+        if (ui->seeking)
+            draw_seek_glyph(ctx, cty, 5.0f, ui->seek_dir, glyph_fg);
+        else
+            draw_play_glyph(ctx, cty, 5.6f, mstate == MUSIC_PLAYING, glyph_fg);
+        draw_transport_step(ctx + 32.0f, cty, 1, next_hi, 1.0f);
     }
 
-    /* [medhatk] Bottom hint bar: centered HOME unlock prompt + right-aligned Triangle Power shortcut */
-    const char *pwr = L(S_POWER);
-    float pw = text_width(0.52f, 0, pwr);
-    float pwr_x = SCREEN_W - MARGIN - pw;
-    float hy = 252.0f;
-    theme_button(th, pwr_x - 10.5f, hy, 6.0f, BTN_TRIANGLE, art_a > 0.3f,
-                 with_alpha(LIGHT, 0.88f), with_alpha(DARK, 0.95f));
-    text_draw(pwr_x, hy + 4.0f, 0.52f, 0, with_alpha(dim_col, 0.95f), ALIGN_LEFT, pwr);
+    /* [medhatk] Bottom hint bar: left SELECT Screen Off + centered HOME unlock + right Triangle Power (auto-hides after 5s idle) */
+    if (ui->sb_hint_alpha > 0.01f) {
+        float ha = smooth(ui->sb_hint_alpha);
+        float hy = 252.0f;
+        u32 hc = with_alpha(dim_col, 0.95f * ha);
 
-    const char *unlock = L(S_STANDBY_UNLOCK);
-    float max_uw = (pwr_x - 28.0f - MARGIN) * 2.0f - 16.0f;
-    if (max_uw < 80.0f)
-        max_uw = 80.0f;
-    float usz = text_fit(0.54f, 0.40f, 0, max_uw, unlock);
-    float uw = text_width(usz, 0, unlock);
-    float ux = SCREEN_W * 0.5f - (14.0f + uw) * 0.5f;
-    if (ux + 14.0f + uw > pwr_x - 22.0f)
-        ux = pwr_x - 22.0f - (14.0f + uw);
-    if (ux < MARGIN)
-        ux = MARGIN;
-    /* [medhatk] PlayStation logo glyph from Figma representing the PSP HOME/PS button */
-    u32 hc = with_alpha(dim_col, 0.95f);
-    draw_icon(ICON_PS_LOGO, &s_ps_logo_tex, ux + 6.5f, hy, hc);
-    text_draw(ux + 15.0f, hy + 4.0f, usz, 0, hc, ALIGN_LEFT, unlock);
+        const char *scr = L(S_SCREEN_OFF);
+        float ssz = text_fit(0.50f, 0.36f, 0, 96.0f, scr);
+        float sx = MARGIN;
+        sx += key_cap(sx, hy, "SELECT", 0.95f * ha) + 5.0f;
+        text_draw(sx, hy + 4.0f, ssz, 0, hc, ALIGN_LEFT, scr);
+        float left_end = sx + text_width(ssz, 0, scr) + 10.0f;
 
-    /* [medhatk] Slide-up Power overlay (Sleep / Shut down) when Triangle is toggled */
+        const char *pwr = L(S_POWER);
+        float pw = text_width(0.52f, 0, pwr);
+        float pwr_x = SCREEN_W - MARGIN - pw;
+        theme_button(th, pwr_x - 10.5f, hy, 6.0f, BTN_TRIANGLE, art_a > 0.3f,
+                     with_alpha(LIGHT, 0.88f * ha), with_alpha(DARK, 0.95f * ha));
+        text_draw(pwr_x, hy + 4.0f, 0.52f, 0, hc, ALIGN_LEFT, pwr);
+        float right_start = pwr_x - 22.0f;
+
+        const char *unlock = L(S_STANDBY_UNLOCK);
+        float avail_w = right_start - left_end - 16.0f;
+        if (avail_w < 70.0f)
+            avail_w = 70.0f;
+        float usz = text_fit(0.54f, 0.38f, 0, avail_w, unlock);
+        float uw = text_width(usz, 0, unlock);
+        float ux = SCREEN_W * 0.5f - (14.0f + uw) * 0.5f;
+        if (ux + 14.0f + uw > right_start)
+            ux = right_start - (14.0f + uw);
+        if (ux < left_end)
+            ux = left_end;
+        /* [medhatk] PlayStation logo glyph from Figma representing the PSP HOME/PS button */
+        draw_icon(ICON_PS_LOGO, &s_ps_logo_tex, ux + 6.5f, hy, hc);
+        text_draw(ux + 15.0f, hy + 4.0f, usz, 0, hc, ALIGN_LEFT, unlock);
+    }
+
+    /* [medhatk] Slide-up Power overlay (Screen Off / Sleep / Shut down / Sleep Timer) when Triangle is toggled */
     if (ui->sb_power_anim > 0.01f) {
         float pa = smooth(ui->sb_power_anim);
         gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(0, 0, 0, (int)(95 * pa)));
-        const float pan_w = 210.0f, pan_h = 76.0f;
+        const float pan_w = 276.0f, pan_h = 76.0f;
         float pan_x = (SCREEN_W - pan_w) * 0.5f;
-        float pan_y = 236.0f - pan_h + (1.0f - pa) * 10.0f;
+        float pan_y = 236.0f - pan_h + (g_reduce_motion ? 0.0f : (1.0f - pa) * 10.0f);
         gfx_glow(pan_x, pan_y, pan_w, pan_h, 10.0f, RGBA(0, 0, 0, (int)(150 * pa)));
         gfx_round_rect(pan_x, pan_y, pan_w, pan_h, 14.0f, with_alpha(card_top, 0.97f * pa));
 
-        float cx0 = pan_x + pan_w * 0.5f - 28.0f;
-        float cx1 = pan_x + pan_w * 0.5f + 28.0f;
+        float cx_mid = pan_x + pan_w * 0.5f;
+        float cx[4] = { cx_mid - 84.0f, cx_mid - 28.0f, cx_mid + 28.0f, cx_mid + 84.0f };
         float iy = pan_y + 49.0f;
-        float sel_x = ui->sb_power_sel ? cx1 : cx0;
+        int sel = ui->sb_power_sel >= 0 && ui->sb_power_sel < 4 ? ui->sb_power_sel : 1;
         u32 sel_bg = THEME_INK(th, sel_fill, LIGHT);
         u32 sel_fg = THEME_INK(th, sel_ink, DARK);
         u32 idle_fg = THEME_INK(th, text_inverse, LIGHT);
-        gfx_round_rect(sel_x - 20.0f, iy - 20.0f, 40.0f, 40.0f, 10.0f, with_alpha(sel_bg, pa));
+        u32 timer_active = THEME_INK(th, toggle_on, th->accent);
+        gfx_round_rect(cx[sel] - 20.0f, iy - 20.0f, 40.0f, 40.0f, 10.0f, with_alpha(sel_bg, pa));
 
-        int s0 = ui->sb_power_sel == 0, s1 = ui->sb_power_sel == 1;
-        draw_cc_glyph(CC_SLEEP, cx0, iy, with_alpha(s0 ? sel_fg : idle_fg, pa),
-                      with_alpha(s0 ? sel_bg : card_top, pa));
-        draw_cc_glyph(CC_OFF, cx1, iy, with_alpha(s1 ? sel_fg : idle_fg, pa),
-                      with_alpha(s1 ? sel_bg : card_top, pa));
+        draw_screen_off_glyph(cx[0], iy, with_alpha(sel == 0 ? sel_fg : idle_fg, pa));
+        draw_cc_glyph(CC_SLEEP, cx[1], iy, with_alpha(sel == 1 ? sel_fg : idle_fg, pa),
+                      with_alpha(sel == 1 ? sel_bg : card_top, pa));
+        draw_cc_glyph(CC_OFF, cx[2], iy, with_alpha(sel == 2 ? sel_fg : idle_fg, pa),
+                      with_alpha(sel == 2 ? sel_bg : card_top, pa));
+        draw_timer_glyph(cx[3], iy + 0.5f, 7.5f,
+                         with_alpha(sel == 3 ? sel_fg : (ui->sb_sleep_timer > 0.0f ? timer_active : idle_fg), pa));
 
-        const char *lbl = ui->sb_confirm ? L(S_CONFIRM) : L(ui->sb_power_sel == 0 ? S_SLEEP : S_SHUTDOWN);
+        char tlbl[64];
+        const char *lbl;
+        if (ui->sb_confirm) {
+            lbl = L(S_CONFIRM);
+        } else if (sel == 0) {
+            lbl = L(S_SCREEN_OFF);
+        } else if (sel == 1) {
+            lbl = L(S_SLEEP);
+        } else if (sel == 2) {
+            lbl = L(S_SHUTDOWN);
+        } else {
+            if (ui->sb_sleep_timer > 0.0f) {
+                int rem = (int)ceilf(ui->sb_sleep_timer);
+                snprintf(tlbl, sizeof(tlbl), "%s: %d:%02d", L(S_SLEEP_TIMER), rem / 60, rem % 60);
+            } else {
+                snprintf(tlbl, sizeof(tlbl), "%s: %s", L(S_SLEEP_TIMER), L(S_OFF));
+            }
+            lbl = tlbl;
+        }
         float lsz = text_fit(0.56f, 0.40f, 0, pan_w - 20.0f, lbl);
-        text_draw(pan_x + pan_w * 0.5f, pan_y + 20.0f, lsz, 0,
+        text_draw(cx_mid, pan_y + 20.0f, lsz, 0,
                   with_alpha(THEME_INK(th, text_inverse, TEXT_MAIN), pa), ALIGN_CENTER, lbl);
     }
 
-    /* [medhatk] Keep volume & screenshot OSD functional on top of Standby Screen, then apply entry/exit fade */
+    /* [medhatk] Keep toasts, volume & screenshot OSD functional on top of Standby Screen, then apply entry/exit fade */
+    draw_toast(ui);
     osd_draw();
 
-    float black = 1.0f - clampf(ui->sb_time / 0.25f, 0.0f, 1.0f);
+    float fade_in = g_reduce_motion ? 0.08f : 0.25f;
+    float black = 1.0f - clampf(ui->sb_time / fade_in, 0.0f, 1.0f);
     if (ui->sb_leave > 0.0f)
         black = fmaxf(black, smooth(ui->sb_leave));
     if (black > 0.0f)

@@ -8,6 +8,8 @@ wait 6
 press down
 wait 6
 press down
+wait 6
+press down
 wait 15
 press cross
 wait 15

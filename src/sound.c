@@ -24,6 +24,12 @@ typedef struct {
 } Voice;
 
 unsigned char g_sound_on = 1;
+unsigned char g_sound_vol = 10; /* 0..10 = 0%..100% UI click volume */
+
+/* Perceptual loudness curve (pow(i/10, 1.6) * PSP_AUDIO_VOLUME_MAX) */
+static const int s_vol_table[11] = {
+    0, 823, 2495, 4773, 7562, 10809, 14483, 18560, 23020, 27848, PSP_AUDIO_VOLUME_MAX
+};
 
 static Voice s_voices[VOICES];
 static u32 s_last_play[SND_COUNT];
@@ -123,7 +129,8 @@ static int audio_thread(SceSize args, void *argp)
             for (int v = 0; v < VOICES; v++)
                 s_voices[v].active = 0;
         }
-        sceAudioOutputPannedBlocking(s_channel, PSP_AUDIO_VOLUME_MAX, PSP_AUDIO_VOLUME_MAX, out);
+        int vol = s_vol_table[g_sound_vol <= 10 ? g_sound_vol : 10];
+        sceAudioOutputPannedBlocking(s_channel, vol, vol, out);
     }
     return 0;
 }
@@ -174,7 +181,7 @@ static u32 cooldown_us(SoundId id)
 
 void sound_play(SoundId id)
 {
-    if (!g_sound_on || s_thread < 0 || id < 0 || id >= SND_COUNT)
+    if (!g_sound_on || !g_sound_vol || s_thread < 0 || id < 0 || id >= SND_COUNT)
         return;
     if (id == SND_BOOT && s_skip_boot)
         return;

@@ -504,9 +504,13 @@ static int standby_mode(EntryList *list, Ui *ui, u32 *old)
     ui_standby_open(ui);
     preview_pause(1);
     sys_keep_awake();
+    int orig_br = sys_brightness();
+    if (orig_br > 0 && orig_br <= 3)
+        sys_set_brightness(orig_br - 1); /* auto-dim by 1 step during Standby */
 
     int result = SB_NONE;
     int leaving = 0;
+    int sb_dark = 0; /* 0 = screen on, 1 = hardware backlight/LCD off (ARK), 2 = software black fallback */
     u64 last = sceKernelGetSystemTimeWide();
     u64 last_awake = last;
     UiInput in = { 0, *old, 128, 128 };
@@ -518,7 +522,7 @@ static int standby_mode(EntryList *list, Ui *ui, u32 *old)
             result = SB_NONE;
             break;
         }
-        read_pad(&in, old, g_control_center);
+        read_pad(&in, old, 1); /* HOME always unlocks Standby even if Control Center is turned off */
 
         u64 now = sceKernelGetSystemTimeWide();
         float dt = (now - last) / 1000000.0f;
@@ -531,10 +535,36 @@ static int standby_mode(EntryList *list, Ui *ui, u32 *old)
             last_awake = now;
         }
 
-        /* [medhatk] Smooth 0.20s fade-to-black before exiting back to launcher or triggering Sleep/Shut down */
+        /* [medhatk] Pocket / Screen-Off mode: keep blind music controls & sleep timer alive with 0% GPU rendering */
+        if (sb_dark) {
+            int dr = ui_standby_dark_update(ui, &in, dt);
+            if (dr == SB_SLEEP) {
+                result = SB_SLEEP;
+                break;
+            }
+            if (dr == SB_UNLOCK) {
+                if (sb_dark == 1)
+                    sys_display(1);
+                sb_dark = 0;
+                ui->sb_time = 0.01f;
+                ui->sb_idle = 0.0f;
+                ui->sb_hint_alpha = 1.0f;
+                sound_play(SND_OPEN);
+                continue;
+            }
+            if (sb_dark == 2) {
+                gfx_begin(RGBA(0, 0, 0, 255));
+                gfx_end();
+            } else {
+                sceKernelDelayThread(16000);
+            }
+            continue;
+        }
+
+        /* [medhatk] Smooth fade-to-black before exiting back to launcher or triggering Sleep/Shut down */
         if (leaving) {
             ui->time += dt;
-            ui->sb_leave += dt / 0.20f;
+            ui->sb_leave += dt / (g_reduce_motion ? 0.08f : 0.20f);
             if (ui->sb_leave > 1.0f)
                 ui->sb_leave = 1.0f;
             ui_draw_standby(ui);
@@ -544,6 +574,10 @@ static int standby_mode(EntryList *list, Ui *ui, u32 *old)
         }
 
         int r = ui_standby_update(ui, &in, dt);
+        if (r == SB_SCREEN_OFF) {
+            sb_dark = sys_display(0) ? 1 : 2;
+            continue;
+        }
         if (r != SB_NONE) {
             result = r;
             leaving = 1;
@@ -555,6 +589,10 @@ static int standby_mode(EntryList *list, Ui *ui, u32 *old)
         ui_draw_standby(ui);
     }
 
+    if (sb_dark == 1)
+        sys_display(1);
+    if (orig_br >= 0 && orig_br <= 3)
+        sys_set_brightness(orig_br); /* restore exact pre-Standby brightness */
     preview_pause(0);
     *old = in.held;
     return result;
@@ -653,6 +691,7 @@ int main(int argc, char *argv[])
         /* skärm av och viloläge efter en stund utan knapptryck (Inställningar → Ström och USB).
          * Musiken spelar vidare med släckt skärm, och medan den spelar somnar PSP:n inte. */
         static const short SCREEN_OFF_S[] = { 0, 60, 180, 300, 600 }, SLEEP_S[] = { 0, 300, 600, 900, 1800 };
+        static const short STANDBY_S[] = { 0, 60, 180, 300 };
         int active = (in.held & ~PSP_CTRL_HOLD) || in.lx < 60 || in.lx > 196 || in.ly < 60 || in.ly > 196;
         if (ui.video_player)
             active = 1; /* keep the video visible; playback itself does not generate pad activity */
@@ -661,6 +700,24 @@ int main(int argc, char *argv[])
             if (dark == 1)
                 sys_display(1);
             dark = 0;
+            continue;
+        }
+        if (!dark && g_auto_standby && g_auto_standby <= 3 && !in_settings && !in_info && !in_savedata &&
+            ui.launch < 0 && !ui.video_player && idle >= STANDBY_S[g_auto_standby]) {
+            start_confirmed();
+            int r = standby_mode(&list, &ui, &old);
+            last = sceKernelGetSystemTimeWide();
+            idle = 0;
+            dark = 0;
+            if (r == SB_SLEEP) {
+                sys_suspend();
+                for (int k = 0; k < 120 && !s_sleeping && s_running; k++) {
+                    gfx_begin(RGBA(0, 0, 0, 255));
+                    gfx_end();
+                }
+            } else if (r == SB_SHUTDOWN) {
+                run_action(SA_SHUTDOWN, &list, &ui);
+            }
             continue;
         }
         if (!dark && g_screen_off && idle >= SCREEN_OFF_S[g_screen_off])
@@ -715,6 +772,7 @@ int main(int argc, char *argv[])
                 ui.confirm_circle = sys_confirm_is_circle();
                 if (g_hide_dupes != hide_dupes || g_all_games != all_games)
                     ui_relist(&ui, 0, 0); /* bygg om Spel och Spelbiblioteket */
+                ui_ensure_visible_tab(&ui);
                 if (home) {
                     ui_open_cc(&ui);
                 }

@@ -181,6 +181,10 @@ typedef struct {
     float sb_power_anim;   /* Power overlay slide/alpha animation progress [0..1] */
     int   sb_step_dir;     /* -1 / +1 highlight direction when prev/next track is pressed */
     float sb_step_time;    /* remaining highlight duration for prev/next glyph */
+    int   sb_sleep_preset; /* 0 = off, 1 = 15m, 2 = 30m, 3 = 60m */
+    float sb_sleep_timer;  /* remaining seconds until music pauses + PSP sleeps (<=0 = off) */
+    float sb_idle;         /* seconds since last input in Standby (for auto-hiding bottom hints) */
+    float sb_hint_alpha;   /* bottom hint bar fade [0..1] */
 
     char toast[96];
     float toast_time;
@@ -204,8 +208,8 @@ void ui_draw_calm_backdrop(const Theme *t, float time, const float accent[3], in
 void ui_draw_footer_bar(float alpha);
 /* Förrenderade ikoner (tools/make_icons.ps1): kategorier 16 x 16, Control Center 24 x 24. */
 enum {
-    UI_ICON_CAT_PSP5, UI_ICON_CAT_THEME, UI_ICON_CAT_PERF, UI_ICON_CAT_SYSTEM, UI_ICON_CAT_PLUGINS,
-    UI_ICON_CAT_POWER, UI_ICON_CAT_ABOUT, UI_ICON_CC_USB, UI_ICON_CC_GEAR,
+    UI_ICON_CAT_PSP5, UI_ICON_CAT_THEME, UI_ICON_CAT_CUSTOMIZE, UI_ICON_CAT_PERF, UI_ICON_CAT_SYSTEM,
+    UI_ICON_CAT_PLUGINS, UI_ICON_CAT_POWER, UI_ICON_CAT_ABOUT, UI_ICON_CC_USB, UI_ICON_CC_GEAR,
     UI_ICON_MEDIA_IMAGE, UI_ICON_MEDIA_MUSIC, UI_ICON_MEDIA_VIDEO, UI_ICON_LIBRARY_GAME, UI_ICON_COUNT
 };
 void ui_draw_mask_icon(int id, float cx, float cy, u32 color);
@@ -214,15 +218,18 @@ void ui_toast(Ui *ui, const char *msg);
 void ui_open_cc(Ui *ui);
 
 /* [medhatk] Standby Screen public API & exit actions */
-enum { SB_NONE, SB_UNLOCK, SB_SLEEP, SB_SHUTDOWN };
+enum { SB_NONE, SB_UNLOCK, SB_SLEEP, SB_SHUTDOWN, SB_SCREEN_OFF };
 void ui_standby_open(Ui *ui);                                  /* resets all sb_* fields on entry */
-int  ui_standby_update(Ui *ui, const UiInput *in, float dt);   /* handles HOME unlock, music & Power panel -> SB_* */
+int  ui_standby_update(Ui *ui, const UiInput *in, float dt);   /* handles HOME unlock, music, Screen Off, Sleep Timer & Power panel -> SB_* */
+int  ui_standby_dark_update(Ui *ui, const UiInput *in, float dt); /* handles pocket music controls + sleep timer; returns SB_NONE, SB_SLEEP, or 1 to wake */
 void ui_draw_standby(Ui *ui);                                  /* draws full Standby Screen frame (gfx_begin..gfx_end) */
 /* Låter korten glida in igen som vid start (efter startskärmen). */
 void ui_replay_intro(Ui *ui);
 /* Index i spellistan för markerad post, eller -1. */
 int ui_selected(const Ui *ui);
 void ui_set_tab(Ui *ui, int tab);
+/* Säkerställer att aktiv flik och markering gäller när flikar dolts i inställningarna. */
+void ui_ensure_visible_tab(Ui *ui);
 /* bilderna i PICTURE, PSP/PHOTO och PSP/SCREENSHOT (inläses i bakgrunden) – till bakgrundsbilderna i inställningarna */
 int ui_pic_count(void);
 const char *ui_pic_path(int i);

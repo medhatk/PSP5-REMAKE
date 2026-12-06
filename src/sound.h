@@ -49,8 +49,9 @@ void sound_release(SoundId id);
 /* Quickly fades out all active voices (e.g. when skipping the boot screen). */
 void sound_fade_out(void);
 
-/* On/off, saved in ms0:/PSP5/psp5.cfg (see config.c) */
+/* On/off and volume (0..10 = 0%..100%), saved in ms0:/PSP5/psp5.cfg (see config.c) */
 extern unsigned char g_sound_on;
+extern unsigned char g_sound_vol;
 
 #ifdef PSP5_TEST
 /* Test build: dump decoded sounds as WAV files for inspection */

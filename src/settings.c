@@ -6,6 +6,7 @@
 #include <pspctrl.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include "settings.h"
@@ -61,11 +62,12 @@ typedef struct {
     int count;
 } Category;
 
-enum { CAT_PSP5, CAT_THEME, CAT_PERF, CAT_SYSTEM, CAT_PLUGINS, CAT_POWER, CAT_ABOUT, CAT_COUNT };
-enum { SUB_NONE, SUB_DATETIME, SUB_STORAGE, SUB_COUNT };
+enum { CAT_PSP5, CAT_THEME, CAT_CUSTOMIZE, CAT_PERF, CAT_SYSTEM, CAT_PLUGINS, CAT_POWER, CAT_ABOUT, CAT_COUNT };
+enum { SUB_NONE, SUB_DATETIME, SUB_STORAGE, SUB_TOP_TABS, SUB_MEDIA_TABS, SUB_SHORTCUTS, SUB_COUNT };
 
-static Category s_cats[CAT_COUNT];
-static Category s_sub[SUB_COUNT - 1]; /* SUB_DATETIME, SUB_STORAGE */
+/* Allocated lazily on first settings_open() to keep the PRX .bss footprint compact for VBOOT.PBP */
+static Category *s_cats;
+static Category *s_sub; /* SUB_DATETIME, SUB_STORAGE, SUB_TOP_TABS, SUB_MEDIA_TABS, SUB_SHORTCUTS */
 static unsigned char s_plugin_on[MAX_PLUGINS];
 /* Radbrytningen mäter texten många gånger – gör den bara när texten byts, inte varje bildruta */
 static const char *s_wrapped; /* texten som s_desc håller, NULL = inget */
@@ -75,6 +77,7 @@ static struct {
     int cat, item[CAT_COUNT];
     int subpage, sub_item[SUB_COUNT - 1];
     int focus;          /* 0 = category home, 1 = selected category */
+    float home_scroll, home_target;
     float scroll, sub_scroll, open, time;
     int confirm_item;   /* -1 = ingen */
     float confirm_time;
@@ -90,8 +93,9 @@ static struct {
 static const char *const OPT_CLOCK[] = { "Auto", "133 MHz", "222 MHz", "333 MHz", "383 MHz", "403 MHz", "423 MHz", "443 MHz" };
 static const char *OPT_HIGHMEM[5], *OPT_MSCACHE[4], *OPT_INFERNO[3], *OPT_LOGOS[4], *OPT_PICS[4];
 static const char *OPT_UMDREG[4], *OPT_VSHREG[14], *OPT_LANG[LANG_COUNT], *OPT_BATTERY[3];
-static const char *OPT_SCREEN_OFF[5], *OPT_AUTO_SLEEP[5]; /* minuter: se config.h */
-static const char *OPT_PSP_CONFIRM[2], *OPT_DST[3], *OPT_TIMEFMT[2];
+static const char *OPT_SCREEN_OFF[5], *OPT_AUTO_SLEEP[5], *OPT_AUTO_STANDBY[4]; /* minuter: se config.h */
+static const char *OPT_PSP_CONFIRM[2], *OPT_DST[3], *OPT_TIMEFMT[2], *OPT_BACKDROP_FX[4], *OPT_SOUND_VOL[11];
+static const char *OPT_BTN_TRI[3], *OPT_BTN_START[3], *OPT_BTN_SELECT[2];
 static const char *const OPT_DATEFMT[] = { "YYYY.MM.DD", "MM.DD.YYYY", "DD.MM.YYYY" };
 
 /* Bakgrundsbilder att välja bland: bilderna i PICTURE (som XMB:s Foto), en nivå undermappar.
@@ -129,10 +133,13 @@ static void build_options(void)
     OPT_BATTERY[2] = L(S_BAT_TIME);
     static const char *const screen_off[] = { "", "1 min", "3 min", "5 min", "10 min" };
     static const char *const auto_sleep[] = { "", "5 min", "10 min", "15 min", "30 min" };
+    static const char *const auto_standby[] = { "", "1 min", "3 min", "5 min" };
     for (int i = 0; i < 5; i++) {
         OPT_SCREEN_OFF[i] = i ? screen_off[i] : off;
         OPT_AUTO_SLEEP[i] = i ? auto_sleep[i] : off;
     }
+    for (int i = 0; i < 4; i++)
+        OPT_AUTO_STANDBY[i] = i ? auto_standby[i] : off;
     OPT_PSP_CONFIRM[0] = L(S_BTN_CROSS);
     OPT_PSP_CONFIRM[1] = L(S_BTN_CIRCLE);
     OPT_DST[DT_DST_REMOVE] = L(S_DT_DST_REMOVE);
@@ -140,6 +147,21 @@ static void build_options(void)
     OPT_DST[DT_DST_ADD] = L(S_DT_DST_ADD);
     OPT_TIMEFMT[DT_TIME_24] = L(S_DT_24H);
     OPT_TIMEFMT[DT_TIME_12] = L(S_DT_12H);
+    OPT_BACKDROP_FX[0] = off;
+    OPT_BACKDROP_FX[1] = L(S_FX_WAVES);
+    OPT_BACKDROP_FX[2] = L(S_FX_WATERMARK);
+    OPT_BACKDROP_FX[3] = all;
+    static const char *const sound_vol[] = { "", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%" };
+    for (int i = 0; i < 11; i++)
+        OPT_SOUND_VOL[i] = i ? sound_vol[i] : off;
+    OPT_BTN_TRI[0] = L(S_SEARCH);
+    OPT_BTN_TRI[1] = L(S_SETTINGS);
+    OPT_BTN_TRI[2] = off;
+    OPT_BTN_START[0] = L(S_QUICK_SETTINGS);
+    OPT_BTN_START[1] = L(S_LAUNCH);
+    OPT_BTN_START[2] = off;
+    OPT_BTN_SELECT[0] = L(S_CATEGORIES);
+    OPT_BTN_SELECT[1] = L(S_TAB_MUSIC);
     OPT_WALL[0] = off;
     for (int i = 0; i < s_nwall; i++)
         OPT_WALL[i + 1] = s_wall_name[i];
@@ -195,6 +217,8 @@ static const char *runlevel_name(const char *rl)
 static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
 static float approach(float cur, float target, float speed, float dt)
 {
+    if (g_reduce_motion)
+        return target;
     return cur + (target - cur) * (1.0f - expf(-speed * dt));
 }
 static u32 fade(u32 c, float a)
@@ -342,9 +366,9 @@ static void fill_about(Category *c)
         info(c, cfw, sys_ark_full_version()[0] ? sys_ark_full_version() : "-");
     }
 #ifdef PSP5_ARK4
-    info(c, "PSP5 REMAKE", "1.0.7 (ARK-4)");
+    info(c, "PSP5 REMAKE", "1.0.9 (ARK-4)");
 #else
-    info(c, "PSP5 REMAKE", "1.0.7 (ARK-5)");
+    info(c, "PSP5 REMAKE", "1.0.9 (ARK-5)");
 #endif
     if (a.has_mac) {
         snprintf(v, sizeof(v), "%02X:%02X:%02X:%02X:%02X:%02X", a.mac[0], a.mac[1], a.mac[2], a.mac[3], a.mac[4], a.mac[5]);
@@ -416,11 +440,22 @@ static const char *system_name(void)
     return buf;
 }
 
+static int ensure_storage(void)
+{
+    if (!s_cats)
+        s_cats = calloc(CAT_COUNT, sizeof(*s_cats));
+    if (!s_sub)
+        s_sub = calloc(SUB_COUNT - 1, sizeof(*s_sub));
+    return s_cats && s_sub;
+}
+
 /* rebuild = 1: menyn byggs om (t.ex. nytt språk) utan att tappa osparade val */
 static void build(int rebuild)
 {
+    if (!ensure_storage())
+        return;
     build_options();
-    memset(s_cats, 0, sizeof(s_cats));
+    memset(s_cats, 0, CAT_COUNT * sizeof(*s_cats));
     s_wrapped = NULL; /* nytt språk eller typsnitt: bryt om beskrivningarna */
     Category *c;
 
@@ -430,26 +465,16 @@ static void build(int rebuild)
     toggle(c, L(S_BOOT_PSP5), &g_cfw.launcher);
     toggle(c, L(S_SOUNDS), &g_sound_on);
     c->items[c->count - 1].own = 1;
-    toggle(c, L(S_BOOT_ANIM), &g_boot_anim);
-    c->items[c->count - 1].own = 1;
     toggle(c, L(S_CONTROL_CENTER), &g_control_center); /* av: HOME går till systemet / Custom Home (issue #16) */
     c->items[c->count - 1].own = 1;
     choice(c, L(S_LANGUAGE), &g_lang_setting, OPT_LANG, LANG_COUNT);
     c->items[c->count - 1].own = 1;
-    toggle(c, L(S_HIDE_DUPES), &g_hide_dupes);
-    c->items[c->count - 1].own = 1;
-    toggle(c, L(S_ALL_GAMES), &g_all_games); /* av: fästa + senast spelade, resten i biblioteket (issue #30) */
-    c->items[c->count - 1].own = 1;
-    choice(c, L(S_BATTERY), &g_battery, OPT_BATTERY, 3);
-    c->items[c->count - 1].own = 1;
-    toggle(c, L(S_PREVIEWS), &g_previews); /* ICON1.PMF och SND0.AT3, som i XMB */
-    c->items[c->count - 1].own = 1;
     info(c, L(S_IS_LAUNCHER), L(sys_is_launcher() ? S_YES : S_NO));
     action(c, L(S_CLEAR_CACHE), SA_CLEAR_CACHE, 0);
 #ifdef PSP5_ARK4
-    info(c, L(S_VERSION), "1.0.7 (ARK-4)"); /* [medhatk] PSP5 REMAKE release version */
+    info(c, L(S_VERSION), "1.0.9 (ARK-4)"); /* [medhatk] PSP5 REMAKE release version */
 #else
-    info(c, L(S_VERSION), "1.0.7 (ARK-5)"); /* [medhatk] PSP5 REMAKE release version */
+    info(c, L(S_VERSION), "1.0.9 (ARK-5)"); /* [medhatk] PSP5 REMAKE release version */
 #endif
     info(c, "CFW", system_name());
 
@@ -465,6 +490,31 @@ static void build(int rebuild)
         it->action = i;
         it->own = 1;
     }
+
+    c = &s_cats[CAT_CUSTOMIZE];
+    c->name = L(S_CAT_CUSTOMIZE);
+    c->desc = L(S_DESC_CUSTOMIZE);
+    subpage(c, L(S_TOP_TABS), SUB_TOP_TABS, NULL);
+    subpage(c, L(S_MEDIA_SECTIONS), SUB_MEDIA_TABS, NULL);
+    subpage(c, L(S_SHORTCUTS), SUB_SHORTCUTS, NULL);
+    toggle(c, L(S_ALL_GAMES), &g_all_games); /* av: fästa + senast spelade, resten i biblioteket (issue #30) */
+    c->items[c->count - 1].own = 1;
+    toggle(c, L(S_HIDE_DUPES), &g_hide_dupes);
+    c->items[c->count - 1].own = 1;
+    toggle(c, L(S_LAUNCH_CONFIRM_OPT), &g_launch_confirm);
+    c->items[c->count - 1].own = 1;
+    toggle(c, L(S_PREVIEWS), &g_previews); /* ICON1.PMF och SND0.AT3, som i XMB */
+    c->items[c->count - 1].own = 1;
+    choice(c, L(S_BATTERY), &g_battery, OPT_BATTERY, 3);
+    c->items[c->count - 1].own = 1;
+    toggle(c, L(S_BOOT_ANIM), &g_boot_anim);
+    c->items[c->count - 1].own = 1;
+    choice(c, L(S_BACKDROP_FX), &g_backdrop_fx, OPT_BACKDROP_FX, N(OPT_BACKDROP_FX));
+    c->items[c->count - 1].own = 1;
+    toggle(c, L(S_REDUCE_MOTION), &g_reduce_motion);
+    c->items[c->count - 1].own = 1;
+    choice(c, L(S_UI_SOUND_VOL), &g_sound_vol, OPT_SOUND_VOL, N(OPT_SOUND_VOL));
+    c->items[c->count - 1].own = 1;
 
     c = &s_cats[CAT_PERF];
     c->name = L(S_CAT_PERF);
@@ -580,6 +630,8 @@ static void build(int rebuild)
     c->items[c->count - 1].own = 1;
     choice(c, L(S_AUTO_SLEEP), &g_auto_sleep, OPT_AUTO_SLEEP, 5); /* inte medan musik spelar */
     c->items[c->count - 1].own = 1;
+    choice(c, L(S_AUTO_STANDBY), &g_auto_standby, OPT_AUTO_STANDBY, 4);
+    c->items[c->count - 1].own = 1;
     action(c, L(S_TO_XMB), SA_XMB, 0);
     action(c, L(S_SLEEP), SA_SUSPEND, 1);
     action(c, L(S_RESTART), SA_RESTART, 1);
@@ -589,7 +641,7 @@ static void build(int rebuild)
     c = &s_cats[CAT_ABOUT];
     c->name = "About PSP";
 
-    memset(s_sub, 0, sizeof(s_sub));
+    memset(s_sub, 0, (SUB_COUNT - 1) * sizeof(*s_sub));
     c = &s_sub[SUB_DATETIME - 1];
     c->name = L(S_DATETIME);
     add(c, L(S_DT_CURRENT), IT_DATETIME);
@@ -602,6 +654,36 @@ static void build(int rebuild)
 
     c = &s_sub[SUB_STORAGE - 1];
     c->name = L(S_STORAGE);
+
+    c = &s_sub[SUB_TOP_TABS - 1];
+    c->name = L(S_TOP_TABS);
+    c->desc = L(S_DESC_TOP_TABS);
+    toggle(c, L(S_TAB_APPS), &g_tab_apps);
+    c->items[c->count - 1].own = 1;
+    toggle(c, L(S_TAB_LIBRARY), &g_tab_library);
+    c->items[c->count - 1].own = 1;
+    toggle(c, L(S_TAB_MEDIA), &g_tab_media);
+    c->items[c->count - 1].own = 1;
+
+    c = &s_sub[SUB_MEDIA_TABS - 1];
+    c->name = L(S_MEDIA_SECTIONS);
+    c->desc = L(S_DESC_MEDIA_SECTIONS);
+    toggle(c, L(S_TAB_MUSIC), &g_media_music);
+    c->items[c->count - 1].own = 1;
+    toggle(c, L(S_TAB_PICTURES), &g_media_pictures);
+    c->items[c->count - 1].own = 1;
+    toggle(c, L(S_TAB_VIDEO), &g_media_videos);
+    c->items[c->count - 1].own = 1;
+
+    c = &s_sub[SUB_SHORTCUTS - 1];
+    c->name = L(S_SHORTCUTS);
+    c->desc = L(S_DESC_SHORTCUTS);
+    choice(c, L(S_BTN_TRIANGLE), &g_btn_triangle, OPT_BTN_TRI, N(OPT_BTN_TRI));
+    c->items[c->count - 1].own = 1;
+    choice(c, L(S_BTN_START), &g_btn_start, OPT_BTN_START, N(OPT_BTN_START));
+    c->items[c->count - 1].own = 1;
+    choice(c, L(S_BTN_SELECT), &g_btn_select, OPT_BTN_SELECT, N(OPT_BTN_SELECT));
+    c->items[c->count - 1].own = 1;
 }
 
 void settings_open(void)
@@ -701,7 +783,9 @@ static float s_info_refresh;
 
 int settings_update(const UiInput *in, float dt)
 {
-    S.open = clampf(S.open + dt * 5.0f, 0, 1);
+    if (!s_cats || !s_sub)
+        return SA_CLOSE;
+    S.open = clampf(S.open + dt * (g_reduce_motion ? 18.0f : 5.0f), 0, 1);
     S.time += dt;
     if (S.toast_time > 0)
         S.toast_time -= dt;
@@ -790,9 +874,17 @@ int settings_update(const UiInput *in, float dt)
             }
             sound_play(SND_SELECT);
         } else if ((p & ok_btn) && it->type == IT_TOGGLE) {
-            *it->value = !*it->value;
-            mark_dirty(it);
-            sound_play(*it->value ? SND_TOGGLE : SND_TOGGLE_OFF);
+            int is_media_sec = it->value == &g_media_music || it->value == &g_media_pictures || it->value == &g_media_videos;
+            int media_on = (g_media_music ? 1 : 0) + (g_media_pictures ? 1 : 0) + (g_media_videos ? 1 : 0);
+            if (is_media_sec && *it->value && media_on <= 1) {
+                snprintf(S.toast, sizeof(S.toast), "%s", L(S_KEEP_ONE_MEDIA));
+                S.toast_time = 2.0f;
+                sound_play(SND_ERROR);
+            } else {
+                *it->value = !*it->value;
+                mark_dirty(it);
+                sound_play(*it->value ? SND_TOGGLE : SND_TOGGLE_OFF);
+            }
         } else if ((p & ok_btn) && it->type == IT_SUBPAGE) {
             if (it->action == SUB_STORAGE) {
                 s_info_refresh = 0;
@@ -854,6 +946,21 @@ int settings_update(const UiInput *in, float dt)
             sound_play(SND_SIDE_OUT);
             return SA_CLOSE;
         }
+    }
+
+    /* håll vald kategori synlig i huvudlistan */
+    {
+        const float home_view_h = 178.0f - 12.0f;
+        const float home_pitch = 24.0f;
+        float sel_top = S.cat * home_pitch;
+        float sel_bot = sel_top + CAT_H;
+        float max_scroll = fmaxf(0.0f, (CAT_COUNT - 1) * home_pitch + CAT_H - home_view_h);
+        if (sel_top < S.home_target)
+            S.home_target = sel_top;
+        if (sel_bot > S.home_target + home_view_h)
+            S.home_target = sel_bot - home_view_h;
+        S.home_target = clampf(S.home_target, 0.0f, max_scroll);
+        S.home_scroll = approach(S.home_scroll, S.home_target, 14.0f, dt);
     }
 
     /* håll vald rad synlig */
@@ -964,6 +1071,8 @@ static float row_y(const Category *c, int i, float width)
 /* Temat som visas: det markerade i temalistan (förhandsvisning), annars det valda */
 static const Theme *shown_theme(void)
 {
+    if (!s_cats)
+        return theme_cur();
     const Category *c = &s_cats[CAT_THEME];
     const Item *it = &c->items[S.item[CAT_THEME]];
     if (S.cat == CAT_THEME && S.focus == 1 && S.item[CAT_THEME] < c->count && it->type == IT_THEME)
@@ -974,7 +1083,7 @@ static const Theme *shown_theme(void)
 static void draw_background(const Theme *t)
 {
     static const float neutral[3] = { 120, 120, 120 };
-    ui_draw_calm_backdrop(t, S.time, neutral, 0);
+    ui_draw_calm_backdrop(t, g_reduce_motion ? 0.0f : S.time, neutral, 0);
 }
 
 static void draw_info_icon(float cx, float cy, u32 col)
@@ -1087,6 +1196,12 @@ static void draw_item(const Item *it, int index, float y, int selected, const Th
     case IT_SUBPAGE:
         if (it->action == SUB_DATETIME)
             dt_text(value, sizeof(value), dt_now());
+        else if (it->action == SUB_TOP_TABS)
+            snprintf(value, sizeof(value), "%d / 4",
+                     1 + (g_tab_apps ? 1 : 0) + (g_tab_library ? 1 : 0) + (g_tab_media ? 1 : 0));
+        else if (it->action == SUB_MEDIA_TABS)
+            snprintf(value, sizeof(value), "%d / 3",
+                     (g_media_music ? 1 : 0) + (g_media_pictures ? 1 : 0) + (g_media_videos ? 1 : 0));
         else if (it->info[0])
             snprintf(value, sizeof(value), "%s", it->info);
         break;
@@ -1152,8 +1267,10 @@ static void draw_item(const Item *it, int index, float y, int selected, const Th
 
 void settings_draw(void)
 {
+    if (!s_cats || !s_sub)
+        return;
     float a = S.open;
-    float slide = (1.0f - a) * 10.0f;
+    float slide = g_reduce_motion ? 0.0f : (1.0f - a) * 10.0f;
     const Category *c = active_cat();
     int cur_sel = *active_sel();
     float cur_scroll = S.subpage ? S.sub_scroll : S.scroll;
@@ -1175,19 +1292,24 @@ void settings_draw(void)
         gfx_round_rect(x, y0, w, h, 11.0f, card_bg);
         gfx_clip(x + 2.0f, y0 + 2.0f, w - 4.0f, h - 4.0f);
         for (int i = 0; i < CAT_COUNT; i++) {
-            float y = y0 + 6.0f + i * 24.0f;
+            float y = y0 + 6.0f + i * 24.0f - S.home_scroll;
+            if (y + CAT_H < y0 || y > y0 + h)
+                continue;
+            float edge = clampf((y - (y0 - CAT_H * 0.5f)) / (CAT_H * 0.6f), 0.0f, 1.0f) *
+                         clampf(((y0 + h) - (y + CAT_H * 0.5f)) / (CAT_H * 0.6f), 0.0f, 1.0f);
+            float ra = a * edge;
             int selected = i == S.cat;
             u32 fg;
             if (selected) {
                 if (shown->ink) {
-                    theme_sel_box(shown, x + 8.0f, y, w - 16.0f, CAT_H, 7.0f, fade(LIGHT, a));
-                    fg = fade(shown->ink->sel_ink, a);
+                    theme_sel_box(shown, x + 8.0f, y, w - 16.0f, CAT_H, 7.0f, fade(LIGHT, ra));
+                    fg = fade(shown->ink->sel_ink, ra);
                 } else {
-                    gfx_round_rect(x + 8.0f, y, w - 16.0f, CAT_H, 7.0f, fade(LIGHT, 0.96f * a));
-                    fg = fade(RGBA(18, 22, 30, 255), a);
+                    gfx_round_rect(x + 8.0f, y, w - 16.0f, CAT_H, 7.0f, fade(LIGHT, 0.96f * ra));
+                    fg = fade(RGBA(18, 22, 30, 255), ra);
                 }
             } else {
-                fg = fade(THEME_INK(shown, text_dim, RGBA(154, 166, 186, 235)), a * 0.92f);
+                fg = fade(THEME_INK(shown, text_dim, RGBA(154, 166, 186, 235)), ra * 0.92f);
             }
             draw_cat_icon(i, x + 28.0f, y + CAT_H * 0.5f, fg);
             float cs = text_fit(0.62f, 0.48f, selected, w - 64.0f, s_cats[i].name);

@@ -122,6 +122,13 @@ Fill-Dot $g 7.9 4.9 1.05
 Fill-Dot $g 10.6 6.2 1.05
 Fill-Dot $g 6.0 10.2 1.05
 
+# anpassning (Customization): tre horisontella reglage med rattar
+$ccust = New-Canvas 16; $g = $ccust[1]
+$spen = New-Pen 1.3
+$g.DrawLine($spen, (F 2.2), (F 4.0), (F 13.8), (F 4.0));  Fill-Dot $g 5.5 4.0 1.75
+$g.DrawLine($spen, (F 2.2), (F 8.0), (F 13.8), (F 8.0));  Fill-Dot $g 10.5 8.0 1.75
+$g.DrawLine($spen, (F 2.2), (F 12.0), (F 13.8), (F 12.0)); Fill-Dot $g 6.5 12.0 1.75
+
 # prestanda: hastighetsmatare
 $cperf = New-Canvas 16; $g = $cperf[1]
 $g.DrawArc((New-Pen 1.3), (F 2.0), (F 3.0), (F 12.0), (F 12.0), 150, 240)
@@ -332,6 +339,7 @@ $icons = @(
     @('ICON_TAB_MUSIC', $music, 'ICON_N * ICON_N'),
     @('ICON_CAT_PSP5', $cpsp5, 'ICON_N * ICON_N'),
     @('ICON_CAT_THEME', $ctheme, 'ICON_N * ICON_N'),
+    @('ICON_CAT_CUSTOMIZE', $ccust, 'ICON_N * ICON_N'),
     @('ICON_CAT_PERF', $cperf, 'ICON_N * ICON_N'),
     @('ICON_CAT_SYSTEM', $csys, 'ICON_N * ICON_N'),
     @('ICON_CAT_PLUGINS', $cplug, 'ICON_N * ICON_N'),
