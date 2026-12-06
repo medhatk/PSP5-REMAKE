@@ -68,11 +68,12 @@ clock remain visible in the shared top bar.
 a thin light frame around it, and its artwork fades in behind everything. A UMD in the drive shows up first, and it
 appears or disappears as soon as you put a disc in or take it out. Press □ on a game to *Pin to front* so it always
 stays in the row, and *Move* to put your pinned games in your own order. Want every game in the row?
-Turn on *Settings → PSP5 REMAKE → All games on Games screen* (then *Move* works on every game). Press □ on any game
+Turn on *Settings → Customization → All games on Games screen* (then *Move* works on every game). Press □ on any game
 to also view **Information** (file size, folder size calculated in background, DISC ID, version, and last played time)
 or manage its **Saved Data**. The last tile opens the **Game Library**: everything you have – PSP games (ISO, CSO, ZSO and
 DAX), PSN and PS1 titles and homebrew – in a grid that's easy to scan through. Press □ there to pin a game to the
-Games row or to sort by name or by what you added most recently. △ opens Settings from Games, Apps, Media and the Library.
+Games row or to sort by name or by what you added most recently. Home-screen shortcuts for **△** (default: Search),
+**START** (default: Quick Settings), and **SELECT** (default: Categories) can be remapped under *Settings → Customization → Button Shortcuts*.
 
 **Apps** gives your homebrew applications and utilities their own dedicated tab alongside Games, keeping your game
 lists clean while maintaining the same PS5 card layout, background artwork, and options.
@@ -101,15 +102,15 @@ lists clean while maintaining the same PS5 card layout, background artwork, and 
 
 **Search** has an on-screen keyboard on the left and the matching games on the right. They update as you type.
 
-Pressing ✕ (or START) starts the game the same way ARK's own menu does, so updates, patched ISOs and
-PS1 games all work. Before a game launches psp5 shuts itself down completely and frees all of its memory,
+Pressing ✕ starts the game the same way ARK's own menu does, so updates, patched ISOs and
+PS1 games all work (you can toggle the pre-launch confirmation dialog or map START to launch in *Settings → Customization*). Before a game launches psp5 shuts itself down completely and frees all of its memory,
 so the game gets the whole PSP.
 
-**Settings** is laid out like the PS5's settings pages. From there you can adjust **System** settings (screen
+**Settings** is laid out like the PS5's settings pages with a scrollable category sidebar. Alongside **PSP5 REMAKE** and **Theme**, a dedicated **Customization** category lets you show or hide top-bar tabs (**Apps**, **Library**, **Media**), toggle individual **Media Sections** (**Music**, **Pictures**, **Videos**), remap **Button Shortcuts** (`△`, `START`, `SELECT`), toggle **Launch Confirmation** and **Reduce Motion**, configure **Backdrop Effects** (*Waves*, *Watermark*, or *Off*), and adjust **UI Sound Volume** (`Off` to `100%`). From **System** you can adjust screen
 brightness, sound volume, Cross/Circle confirm button assignment, USB mode, Date & Time display format, 12-hour/24-hour
 clock selection, Daylight Saving offset, and a full System Information page with PSP model, nickname, ARK version, MAC address,
-free RAM, and battery health/temperature/voltage), change ARK's CFW options (CPU speed, extra memory, caches,
-USB charging and so on), turn plugins on and off, restart, shut down, jump to the XMB or open ARK's recovery menu.
+free RAM, and battery health/temperature/voltage; you can also change ARK's CFW options (CPU speed, extra memory, caches,
+USB charging and so on), turn plugins on and off, set **Auto Standby**, restart, shut down, jump to the XMB or open ARK's recovery menu.
 
 A few other things I cared about:
 
@@ -117,7 +118,7 @@ A few other things I cared about:
   as small ready-made textures, so after the first start it opens almost instantly.
 - **It has sounds.** Soft ticks when you move around, a swipe between tabs and a little chord when a game
   starts. I synthesize them in code, so there are no audio files – you can listen to them in
-  [`docs/sounds/`](docs/sounds), or turn them off in settings.
+  [`docs/sounds/`](docs/sounds), adjust their level under *Settings → Customization → UI Sound Volume*, or turn them off in settings.
 - **It speaks your language.** psp5 follows the PSP's system language: English, German, French, Spanish,
   Italian, Dutch, Portuguese, Russian and Japanese. Swedish is there too – the PSP itself doesn't offer
   Swedish, so you pick it under *Settings → PSP5 REMAKE → Language*.
@@ -131,15 +132,15 @@ A few other things I cared about:
   Highlight a theme to preview it and press ✕ to use it. You can also turn the game art in the background off,
   so the theme is always visible – or pick a **wallpaper** of your own: any JPEG, PNG, or BMP in `PICTURE` (the
   XMB's Photo folder) under *Settings → Theme → Wallpaper*.
-- **It can preview games like the XMB.** Turn on *Settings → PSP5 REMAKE → Game previews*, and when you rest on a
+- **It can preview games like the XMB.** Turn on *Settings → Customization → Game previews*, and when you rest on a
   game its short video (ICON1.PMF) plays inside the tile and its music (SND0.AT3) plays in the background –
   for games that have them. It's off by default.
 - **It keeps the list tidy.** The same game twice (same game ID and title, for example as both ISO and CSO)
-  shows up once; turn *Hide duplicates* off in the PSP5 REMAKE settings to see every copy. Square PSP minis icons
+  shows up once; turn *Hide duplicates* off in *Settings → Customization* to see every copy. Square PSP minis icons
   are centred instead of stretched.
 - **It shows the volume.** Press the volume buttons anywhere in psp5 and a PS5-style bar slides in at the top,
   with the level and a crossed-out speaker when the sound is off. While the PSP charges, the battery icon fills up
-  in a loop next to a little lightning bolt. *Settings → PSP5 REMAKE → Battery* can also show the percentage or the
+  in a loop next to a little lightning bolt. *Settings → Customization → Battery* can also show the percentage or the
   time left next to it.
 - **It has a file manager**, like ARK's own launcher: *Settings → Power and USB → File manager* (or from Control Center).
   Browse the Memory Stick (`ms0:`) and internal storage (`ef0:` on PSP Go), mark files with □, and copy, move, rename,
@@ -155,12 +156,15 @@ A few other things I cared about:
   maintain their category filters and selections independently. In a category the Games row shows all of its games;
   "All" counts every game, and SELECT again closes the picker.
 - **It has a Control Center.** HOME opens a PS5-style panel with music playback, screenshot, sleep, **Standby Screen**,
-  USB, the file manager, settings, the XMB, restart and power off. *Settings → Power and USB* can also turn the
-  screen off and put the PSP to sleep after a while without a button press (not while music is playing).
-- **It has a Standby Screen.** Pick **Standby Screen** in the Control Center for a theme-styled always-on clock
-  with date, battery status and music controls (✕ play/pause, ←/→ previous/next track, △ for Sleep or Shut down).
-  It respects your 12-hour or 24-hour time preferences, preserves your screen brightness, pauses auto-sleep while
-  open, and pressing **HOME** unlocks back to the menu.
+  USB, the file manager, settings, the XMB, restart and power off. *Settings → Power and USB* can also trigger
+  **Auto Standby** (1 / 3 / 5 min), turn the screen off, or put the PSP to sleep after inactivity (not while music is playing).
+- **It has a Standby Screen.** Pick **Standby Screen** in the Control Center (or enable **Auto Standby**) for an always-on
+  clock with date, charging progress halo, dimmed ambient album art backdrop, auto-dimmed brightness (restored on exit),
+  and full media/hardware controls (✕ play/pause, ←/→ tap to skip or hold to seek, □ shuffle, ↑/↓ volume, L/R brightness).
+  Press **SELECT** for **Pocket / Screen-Off mode** (turns off the display while keeping blind music, volume, and timer controls
+  active), or press **△** for the Power menu (**Screen Off**, **Sleep**, **Shut down**, and **Sleep Timer** for 15 / 30 / 60 min).
+  It respects your 12-hour/24-hour clock, Date Format, DST, and Battery settings, auto-hides bottom hints after 5s idle,
+  and **HOME** always unlocks back to the menu.
 - **It shows the game's logo** (PIC0) under the selected game, and the background art (PIC1) in full resolution.
 - **It remembers where you were** – after a game, psp5 opens on the same tab, category and game.
 - **It never touches flash0**, and you can always get back to the normal XMB.
@@ -168,7 +172,9 @@ A few other things I cared about:
 ## What PSP5 REMAKE adds
 
 PSP5 REMAKE builds on 08Weber's psp5 project. Fork additions include the Apps tab, Media hub and MP4 player,
-expanded system settings, Control Center and Standby Screen enhancements, game Information and Saved Data
+a dedicated Customization category (visible tabs and media sections, remappable button shortcuts, launch confirmation,
+backdrop effects, Reduce Motion, and UI sound volume), expanded system settings, Control Center and Standby Screen
+enhancements (Auto Standby, Pocket Screen-Off mode, and Sleep Timer), game Information and Saved Data
 management, single-game categories, and safer file operations. It also adds PSP5 REMAKE startup branding,
 additional themes including the PlayStation 30th Anniversary theme, and updated game card artwork and previews.
 
@@ -184,16 +190,17 @@ Everything you need to get PSP5 REMAKE onto your PSP – as a normal app or as A
 | ← → or the analog stick | move between games (hold to go faster – holding stops at the end, a new press wraps around) |
 | ↑ ↓ | move between rows in the Library |
 | L / R | switch between Games, Apps, Library, and Media |
-| □ | options: pin to front · move (pinned games) · in the Library also sort (name / recently added) · Information & Saved Data · shuffle in Music · delete a letter in Search |
-| △ | Settings · toggle track list / cover grid in Music |
+| □ | options: pin to front · move (pinned games) · in the Library also sort (name / recently added) · Information & Saved Data · shuffle in Music and Standby · delete a letter in Search |
+| △ | Search by default (remappable to Settings or Off in *Customization → Button Shortcuts*) · toggle track list / cover grid in Music · Power menu in Standby |
+| START | Quick Settings by default (remappable to Launch or Off in *Customization → Button Shortcuts*) |
 | ✕ in Music | open album/folder or play/pause the selected track |
 | ← → in Music | move across the cover grid (→ into Now playing) · in Now playing or track list: previous / next track · hold to seek |
 | ✕ in Pictures | view the selected image; press again to set it as wallpaper |
 | ← → in Videos | seek 10 seconds backward / forward during MP4 playback |
-| ✕ or START | start the selected game / open media |
+| ✕ | start the selected game / open media |
 | any button | skip the startup screen |
 | ○ | back |
-| SELECT | categories (folders in ISO and PSP/GAME) · switch Albums / Folders in Music |
+| SELECT | categories by default (remappable to Music in *Customization → Button Shortcuts*) · switch Albums / Folders in Music · Screen-Off mode in Standby |
 | HOME | Control Center: music, screenshot, sleep, Standby Screen, USB, files, settings, XMB, restart, power off |
 | ♪ or L + R + START | take a screenshot (PNG in `PICTURE/PSP5`) |
 
