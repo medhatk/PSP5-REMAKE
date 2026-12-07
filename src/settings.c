@@ -78,7 +78,7 @@ static struct {
     int subpage, sub_item[SUB_COUNT - 1];
     int focus;          /* 0 = category home, 1 = selected category */
     float home_scroll, home_target;
-    float scroll, sub_scroll, open, time;
+    float scroll, scroll_target, sub_scroll, sub_scroll_target, open, time;
     int confirm_item;   /* -1 = ingen */
     float confirm_time;
     int cfw_dirty, plugins_dirty, own_dirty, toast_pending;
@@ -831,6 +831,7 @@ int settings_update(const UiInput *in, float dt)
                 s_info_refresh = 0;
             }
             S.focus = 1;
+            S.scroll = S.scroll_target = 0.0f;
             sound_play(SND_SELECT);
         }
         if (p & (back_btn | PSP_CTRL_TRIANGLE)) {
@@ -903,7 +904,7 @@ int settings_update(const UiInput *in, float dt)
             }
             S.subpage = it->action;
             S.sub_item[S.subpage - 1] = 0;
-            S.sub_scroll = 0;
+            S.sub_scroll = S.sub_scroll_target = 0;
             S.confirm_item = -1;
             sound_play(SND_DETAIL_IN);
         } else if ((p & ok_btn) && it->type == IT_ACTION) {
@@ -961,7 +962,7 @@ int settings_update(const UiInput *in, float dt)
 
     /* håll vald kategori synlig i huvudlistan */
     {
-        const float home_view_h = 178.0f - 12.0f;
+        const float home_view_h = 172.0f - 12.0f;
         const float home_pitch = 24.0f;
         float sel_top = S.cat * home_pitch;
         float sel_bot = sel_top + CAT_H;
@@ -974,18 +975,28 @@ int settings_update(const UiInput *in, float dt)
         S.home_scroll = approach(S.home_scroll, S.home_target, 14.0f, dt);
     }
 
-    /* håll vald rad synlig */
-    float target = 0;
-    if (S.focus == 1 && !about_page && c->count) {
-        float y = row_y(c, *sel, DETAIL_W - 24.0f);
-        float visible = LIST_BOTTOM - LIST_TOP - ROW_H;
-        if (y > visible)
-            target = y - visible;
+    /* håll vald rad synlig utan plötsliga hopp */
+    float *starget = S.subpage ? &S.sub_scroll_target : &S.scroll_target;
+    if (S.focus == 1 && !about_page && c->count > 0) {
+        float view_h = LIST_BOTTOM - LIST_TOP;
+        float y_top = row_y(c, *sel, DETAIL_W - 24.0f);
+        float y_bot = y_top + ROW_H;
+        float total_h = row_y(c, c->count - 1, DETAIL_W - 24.0f) + ROW_H;
+        float max_s = fmaxf(0.0f, total_h - view_h);
+        if (*sel == 0 && c->desc)
+            *starget = 0.0f;
+        else if (y_top < *starget)
+            *starget = y_top;
+        if (y_bot > *starget + view_h)
+            *starget = y_bot - view_h;
+        *starget = clampf(*starget, 0.0f, max_s);
+    } else {
+        *starget = 0.0f;
     }
     if (S.subpage)
-        S.sub_scroll = approach(S.sub_scroll, target, 14.0f, dt);
+        S.sub_scroll = approach(S.sub_scroll, S.sub_scroll_target, 14.0f, dt);
     else
-        S.scroll = approach(S.scroll, target, 14.0f, dt);
+        S.scroll = approach(S.scroll, S.scroll_target, 14.0f, dt);
     return SA_NONE;
 }
 
@@ -1122,13 +1133,22 @@ static void draw_toggle(float x, float y, int on, u32 on_color, const Theme *t, 
     gfx_circle(on ? x + 19.0f : x + 7.0f, y + 7.0f, 5.0f, fade(on ? knob_on : knob_off, a));
 }
 
-static void draw_hints(const Theme *t, float a)
+static void draw_hints(const Theme *t, float a, int show_lr)
 {
     const char *sel = L(S_SELECT), *back = L(S_BACK);
-    float w = 13.0f + 5.0f + text_width(0.56f, 0, sel) + 14.0f + 13.0f + 5.0f + text_width(0.56f, 0, back);
+    float lr_w = show_lr ? 26.0f : 0.0f;
+    float w = lr_w + 13.0f + 5.0f + text_width(0.56f, 0, sel) + 14.0f + 13.0f + 5.0f + text_width(0.56f, 0, back);
     float x = SCREEN_W - 16.0f - w, y = 257.0f;
     u32 label_col = fade(THEME_INK(t, text, RGBA(218, 224, 235, 238)), a);
     u32 dark_mark = fade(RGBA(18, 22, 30, 255), a);
+    if (show_lr) {
+        u32 arr = fade(THEME_INK(t, fg_hi, LIGHT), 0.92f * a);
+        float l[6] = { x, y, x + 5.5f, y - 4.0f, x + 5.5f, y + 4.0f };
+        gfx_fan(x + 2.5f, y, l, 3, arr);
+        float r[6] = { x + 14.0f, y, x + 8.5f, y - 4.0f, x + 8.5f, y + 4.0f };
+        gfx_fan(x + 11.5f, y, r, 3, arr);
+        x += lr_w;
+    }
     theme_button(t, x + 6.5f, y, 6.5f, s_confirm_circle ? BTN_CIRCLE : BTN_CROSS, 0, fade(LIGHT, 0.96f * a), dark_mark);
     x += 18.0f;
     text_draw(x, y + 4.5f, 0.56f, 0, label_col, ALIGN_LEFT, sel);
@@ -1204,7 +1224,14 @@ static void draw_item(const Item *it, int index, float y, int selected, const Th
     case IT_DATETIME:
         dt_text(value, sizeof(value), dt_now());
         break;
-    case IT_SUBPAGE:
+    case IT_SUBPAGE: {
+        float cx_a = right - 4.0f, cy_a = y + 12.5f;
+        u32 chev_col = fade(selected ? THEME_INK(shown, sel_ink, TEXT_MAIN)
+                                     : THEME_INK(shown, text_dim, RGBA(168, 180, 198, 235)), a);
+        float chev[6] = { cx_a - 3.0f, cy_a - 4.0f, cx_a + 1.5f, cy_a, cx_a - 3.0f, cy_a + 4.0f };
+        u32 ccols[3] = { chev_col, chev_col, chev_col };
+        gfx_stroke(chev, ccols, 3, 1.5f);
+        right -= 12.0f;
         if (it->action == SUB_DATETIME)
             dt_text(value, sizeof(value), dt_now());
         else if (it->action == SUB_TOP_TABS)
@@ -1216,6 +1243,7 @@ static void draw_item(const Item *it, int index, float y, int selected, const Th
         else if (it->info[0])
             snprintf(value, sizeof(value), "%s", it->info);
         break;
+    }
     case IT_STORAGE_BAR: {
         float bar_x = x + 10.0f;
         float bar_w = width - 20.0f;
@@ -1299,7 +1327,7 @@ void settings_draw(void)
               ALIGN_CENTER, home ? L(S_SETTINGS) : c->name);
 
     if (home) {
-        const float x = 56.0f, y0 = 68.0f, w = 368.0f, h = 178.0f;
+        const float x = 56.0f, y0 = 64.0f, w = 368.0f, h = 172.0f;
         gfx_round_rect(x, y0, w, h, 11.0f, card_bg);
         gfx_clip(x + 2.0f, y0 + 2.0f, w - 4.0f, h - 4.0f);
         for (int i = 0; i < CAT_COUNT; i++) {
@@ -1327,6 +1355,8 @@ void settings_draw(void)
             text_draw(x + 44.0f + slide, y + 16.5f, cs, selected, fg, ALIGN_LEFT, s_cats[i].name);
         }
         gfx_clip_reset();
+        ui_draw_scrollbar(x + w - 6.0f, y0 + 6.0f, h - 12.0f,
+                          S.home_scroll, h - 12.0f, (CAT_COUNT - 1) * 24.0f + CAT_H, a);
     } else {
         const float panel_x = DETAIL_X, panel_w = DETAIL_W;
         const float row_x = panel_x + 12.0f, row_w = panel_w - 24.0f;
@@ -1365,7 +1395,9 @@ void settings_draw(void)
                 if (shown->ink) {
                     theme_sel_box(shown, row_x, y, row_w, ROW_H, 7.0f, fade(LIGHT, ra));
                 } else {
-                    gfx_round_rect(row_x, y, row_w, ROW_H, 7.0f, RGBA(30, 44, 66, (int)(175 * ra)));
+                    gfx_round_rect(row_x, y, row_w, ROW_H, 7.0f, theme_row_fill(shown, ra));
+                    if (shown != theme_get(0))
+                        gfx_ring(row_x, y, row_w, ROW_H, 7.0f, theme_row_ring(shown, ra));
                 }
             } else if (i < c->count - 1 && i + 1 != cur_sel) {
                 u32 sep = shown->ink ? COLOR_ALPHA(shown->ink->border, (int)(160 * ra)) : RGBA(44, 56, 74, (int)(190 * ra));
@@ -1374,23 +1406,25 @@ void settings_draw(void)
             draw_item(&c->items[i], i, y, selected, shown, ra, row_x, row_w);
         }
         gfx_clip_reset();
+        if (!about_page && c->count > 0) {
+            float total_h = row_y(c, c->count - 1, row_w) + ROW_H;
+            ui_draw_scrollbar(panel_x + panel_w - 6.0f, LIST_TOP, LIST_BOTTOM - LIST_TOP,
+                              cur_scroll, LIST_BOTTOM - LIST_TOP, total_h, a);
+        }
     }
 
-    /* Figma: inställningarna har ingen dockad fotlist, bara fria knapptips */
-    if (about_page)
-        draw_back_hint(shown, a);
-    else
-        draw_hints(shown, a);
-
-    if (S.toast_time > 0) {
-        float ta = clampf(S.toast_time / 0.4f, 0.0f, 1.0f);
-        float w = text_width(0.6f, 0, S.toast) + 30.0f;
-        gfx_round_rect((SCREEN_W - w) / 2.0f, 128.0f, w, 26.0f, 7.0f,
-                       COLOR_ALPHA(THEME_INK(shown, graphite, RGBA(44, 45, 52, 255)), (int)(245 * ta)));
-        text_draw(SCREEN_W / 2.0f, 145.0f, 0.6f, 0,
-                  COLOR_ALPHA(THEME_INK(shown, text_inverse, RGBA(240, 240, 245, 255)), (int)(255 * ta)),
-                  ALIGN_CENTER, S.toast);
+    ui_draw_footer_bar(a);
+    {
+        ItemType sel_type = (!home && !about_page && cur_sel >= 0 && cur_sel < c->count)
+                          ? c->items[cur_sel].type : IT_SUBPAGE;
+        if (about_page || sel_type == IT_INFO || sel_type == IT_STORAGE_BAR)
+            draw_back_hint(shown, a);
+        else
+            draw_hints(shown, a, !home && sel_type == IT_CHOICE);
     }
+
+    if (S.toast_time > 0)
+        ui_draw_toast_pill(S.toast, clampf(S.toast_time / 0.4f, 0.0f, 1.0f));
     osd_draw();
     /* in-toning */
     if (a < 1.0f)

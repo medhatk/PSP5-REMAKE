@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include "popup.h"
 #include "look.h"
+#include "../theme.h"
 
 #define TEXT_MAIN POPUP_TEXT
 #define TEXT_DIM  POPUP_TEXT_DIM
@@ -15,19 +16,17 @@ static u32 fade(u32 c, float a)
 
 void popup_dim(float a)
 {
-    gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(0, 0, 0, (int)(90 * a)));
+    gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(0, 0, 0, (int)(130 * a)));
 }
 
 void popup_panel(float x, float y, float w, float h, u32 color, float a)
 {
-    gfx_glow(x, y, w, h, 8, RGBA(0, 0, 0, (int)(120 * a)));
-    gfx_rect(x, y, w, h, fade(color, a));
-}
-
-/* the pixel edge a rectangle edge at `v` is drawn at: a pixel is covered when its middle is */
-static float px_edge(float v)
-{
-    return ceilf(v - 0.5f);
+    const Theme *th = theme_cur();
+    u32 bg = th->ink ? th->ink->panel : color;
+    u32 br = th->ink ? th->ink->border : RGBA(255, 255, 255, 42);
+    gfx_glow(x, y + 2, w, h, 10, RGBA(0, 0, 0, (int)(150 * a)));
+    gfx_round_rect(x, y, w, h, 9, fade(br, a));
+    gfx_round_rect(x + 1, y + 1, w - 2, h - 2, 8.2f, fade(bg, a));
 }
 
 void popup_choice(float x, float y, float w, float h, float a)
@@ -37,12 +36,13 @@ void popup_choice(float x, float y, float w, float h, float a)
 
 void popup_choice_tinted(float x, float y, float w, float h, u32 color, float a)
 {
-    float right = px_edge(x + w), bottom = px_edge(y + h);
-    x = px_edge(x);
-    y = px_edge(y);
-    w = right - x;
-    h = bottom - y;
-    gfx_rect(x, y, w, h, fade(color, 0.07f * a));
+    const Theme *th = theme_cur();
+    if (th->ink) {
+        theme_sel_box(th, x, y, w, h, 7.0f, fade(RGBA(238, 238, 242, 245), a));
+    } else {
+        gfx_round_rect(x, y, w, h, 7.0f, fade(color, 0.22f * a));
+        gfx_ring(x, y, w, h, 7.0f, fade(color, 0.85f * a));
+    }
 }
 
 void popup_ask(const char (*lines)[96], int nlines, float line_h, const char *sub, const char *const *labels,
@@ -50,32 +50,40 @@ void popup_ask(const char (*lines)[96], int nlines, float line_h, const char *su
 {
     if (a <= 0)
         return;
+    const Theme *th = theme_cur();
     int has_sub = sub && sub[0];
     float pad = 10;
     float text_h = nlines * line_h + (has_sub ? 28.0f : 20.0f - line_h);
     float w = POPUP_ASK_W, h = pad + text_h + n * POPUP_ITEM + POPUP_EDGE;
     float x = (SCREEN_W - w) / 2, y = 70 + (1 - a) * 10;
     popup_panel(x, y, w, h, POPUP_DARK, a);
+    u32 main_fg = THEME_INK(th, text, TEXT_MAIN);
+    u32 dim_fg = THEME_INK(th, text_dim, TEXT_DIM);
     for (int l = 0; l < nlines; l++)
-        text_draw(x + 12, y + pad + 12 + l * line_h, 0.5f, 0, fade(TEXT_MAIN, a), ALIGN_LEFT, lines[l]);
+        text_draw(x + 12, y + pad + 12 + l * line_h, 0.5f, 0, fade(main_fg, a), ALIGN_LEFT, lines[l]);
     if (has_sub)
-        text_draw(x + 12, y + pad + 20 + nlines * line_h, 0.56f, 0, fade(TEXT_DIM, a), ALIGN_LEFT, sub);
+        text_draw(x + 12, y + pad + 20 + nlines * line_h, 0.56f, 0, fade(dim_fg, a), ALIGN_LEFT, sub);
     for (int k = 0; k < n; k++) {
         float ry = y + pad + text_h + k * POPUP_ITEM;
-        u32 col = colors[k];
-        if (k == sel)
-            popup_choice_tinted(x + POPUP_EDGE, ry, w - 2 * POPUP_EDGE, POPUP_ITEM, col, a);
-        else
+        u32 col = th->ink ? th->ink->text : colors[k];
+        if (k == sel) {
+            popup_choice_tinted(x + POPUP_EDGE, ry, w - 2 * POPUP_EDGE, POPUP_ITEM - 2, colors[k], a);
+            if (th->ink)
+                col = th->ink->sel_ink;
+        } else {
             col = fade(col, 0.8f);
+        }
         text_draw(x + 16, ry + 18, text_fit(0.62f, 0.45f, 0, w - 32, labels[k]), 0, fade(col, a), ALIGN_LEFT, labels[k]);
     }
 }
 
 void popup_toast(const char *msg, float a)
 {
-    float w = 2 * ceilf((text_width(0.62f, 0, msg) + 32) / 2), x = (SCREEN_W - w) / 2, y = 132; /* (a whole, even width: the panel sits on whole pixels) */
-    popup_panel(x, y, w, 28, POPUP_LIGHT, a);
-    text_draw(SCREEN_W / 2, y + 18.5f, 0.62f, 0, fade(RGBA(240, 240, 245, 255), a), ALIGN_CENTER, msg);
+    const Theme *th = theme_cur();
+    float w = 2 * ceilf((text_width(0.62f, 0, msg) + 32) / 2), x = (SCREEN_W - w) / 2, y = 204;
+    gfx_glow(x, y, w, 26, 10, RGBA(0, 0, 0, (int)(150 * a)));
+    gfx_round_rect(x, y, w, 26, 7, fade(THEME_INK(th, graphite, POPUP_LIGHT), a));
+    text_draw(SCREEN_W / 2, y + 17.5f, 0.62f, 0, fade(THEME_INK(th, text_inverse, RGBA(240, 240, 245, 255)), a), ALIGN_CENTER, msg);
 }
 
 void popup_progress(const char *title, const char *current, float fraction, int back_button, const char *cancel)

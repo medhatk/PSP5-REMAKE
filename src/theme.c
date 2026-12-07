@@ -239,6 +239,30 @@ void theme_sel_box(const Theme *t, float x, float y, float w, float h, float r, 
     if (a <= 0)
         return;
     gfx_round_rect(x, y, w, h, r, COLOR_ALPHA(t->ink->sel_fill, a));
+    gfx_ring(x, y, w, h, r, COLOR_ALPHA(t->ink->sel_edge, a));
+}
+
+u32 theme_row_fill(const Theme *t, float a)
+{
+    int ia = (int)(185.0f * clampf(a, 0.0f, 1.0f));
+    if (!t || t == theme_get(0))
+        return RGBA(30, 44, 66, (int)(175.0f * clampf(a, 0.0f, 1.0f)));
+    if (t->ink)
+        return COLOR_ALPHA(t->ink->sel_fill, (int)(255.0f * clampf(a, 0.0f, 1.0f)));
+    int r = (int)(ch(t->card, 0) * 0.72f + ch(t->accent, 0) * 0.28f);
+    int g = (int)(ch(t->card, 1) * 0.72f + ch(t->accent, 1) * 0.28f);
+    int b = (int)(ch(t->card, 2) * 0.72f + ch(t->accent, 2) * 0.28f);
+    return RGBA(r, g, b, ia);
+}
+
+u32 theme_row_ring(const Theme *t, float a)
+{
+    int ia = (int)(210.0f * clampf(a, 0.0f, 1.0f));
+    if (!t || t == theme_get(0))
+        return RGBA(236, 240, 246, (int)(245.0f * clampf(a, 0.0f, 1.0f)));
+    if (t->ink)
+        return COLOR_ALPHA(t->ink->sel_edge, (int)(255.0f * clampf(a, 0.0f, 1.0f)));
+    return COLOR_ALPHA(t->accent, ia);
 }
 
 /* --- mönster --- */
@@ -378,6 +402,9 @@ void theme_backdrop(const Theme *t, float time, const float tone[3], int setting
         Texture *bg = anniv_bg_tex(t->deco == DECO_ANNIV_DARK);
         if (bg) {
             gfx_tex(bg, 0, 0, SCREEN_W, SCREEN_H, RGBA(255, 255, 255, 255));
+            /* Soften the center emblem on utility/list screens so text stays legible. */
+            if (settings && t->ink)
+                gfx_rect(0, 0, SCREEN_W, SCREEN_H, COLOR_ALPHA(t->ink->panel_alt, 155));
             return;
         }
     }

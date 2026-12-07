@@ -8,6 +8,7 @@
 #include <strings.h>
 #include "savedata.h"
 #include "art.h"
+#include "config.h"
 #include "datetime.h"
 #include "gfx.h"
 #include "lang.h"
@@ -16,6 +17,7 @@
 #include "sound.h"
 #include "system.h"
 #include "theme.h"
+#include "ui.h"
 
 #define MAX_SFO_SIZE   (64 * 1024)
 #define MAX_ICON_SIZE  (512 * 1024)
@@ -820,6 +822,28 @@ static u32 status_color(const Theme *th, u8 status)
     }
 }
 
+static const char *save_subtitle(const SaveEntry *e)
+{
+    if (e->save_title[0] && strcasecmp(e->save_title, e->game_title) != 0)
+        return e->save_title;
+    return e->folder;
+}
+
+static void draw_status_badge(const Theme *th, float x, float y, float w, float h, float r,
+                              float scale, float ty_off, u8 status, int on_sel, float a)
+{
+    const char *st = status_text(status);
+    u32 sc = status_color(th, status);
+    int light_bg = (th->ink && !th->ink->dark);
+    u32 bg = light_bg
+        ? COLOR_ALPHA(on_sel ? th->ink->panel : th->ink->panel_alt, (int)(235 * a))
+        : COLOR_ALPHA(sc, (int)(54 * a));
+    u32 br = COLOR_ALPHA(sc, (int)((light_bg ? 185 : 110) * a));
+    gfx_round_rect(x, y, w, h, r, bg);
+    gfx_ring(x, y, w, h, r, br);
+    text_draw(x + w * 0.5f, y + ty_off, scale, 1, fade(sc, a), ALIGN_CENTER, st);
+}
+
 static void add_det_row(const char *label, const char *value, u8 is_status)
 {
     if (S.det_n >= (int)(sizeof(S.det_rows) / sizeof(S.det_rows[0])))
@@ -1031,9 +1055,9 @@ static int vertical(const UiInput *in, float dt)
 
 int savedata_update(const UiInput *in, float dt)
 {
-    S.open = clampf(S.open + dt * 5.0f, 0, 1);
+    S.open = clampf(S.open + dt * (g_reduce_motion ? 20.0f : 5.0f), 0, 1);
     S.time += dt;
-    S.menu_anim = clampf(S.menu_anim + (S.mode == MODE_MENU ? 7.0f : -7.0f) * dt, 0, 1);
+    S.menu_anim = clampf(S.menu_anim + (S.mode == MODE_MENU ? 7.0f : -7.0f) * (g_reduce_motion ? 3.5f : 1.0f) * dt, 0, 1);
     if (S.toast_time > 0)
         S.toast_time -= dt;
 
@@ -1234,29 +1258,33 @@ static void draw_top_header(const Theme *th, float a, float slide)
     const char *title = L(S_SAVEDATA);
     text_draw(LIST_X + slide, 30.0f, 0.88f, 1, main_c, ALIGN_LEFT, title);
 
+    /* Right side of Top Bar: Storage + Item count (compute first so filter pill never collides) */
+    char count_buf[32];
+    snprintf(count_buf, sizeof(count_buf), L(S_F_ITEMS), s_view_n);
+    float cw = text_width(0.52f, 0, count_buf);
+    const char *st_lbl = storage_filter_label();
+    char st_short[40];
+    text_ellipsis(st_short, sizeof(st_short), st_lbl, 0.48f, 96.0f);
+    float sw = text_width(0.48f, 0, st_short);
+    float right_start = SCREEN_W - 16.0f - cw - 10.0f - sw;
+
+    text_draw(SCREEN_W - 16.0f, 27.0f, 0.52f, 0, main_c, ALIGN_RIGHT, count_buf);
+    text_draw(SCREEN_W - 16.0f - cw - 10.0f, 27.0f, 0.48f, 0, dim_c, ALIGN_RIGHT, st_short);
+
     float tx = LIST_X + slide + text_width(0.88f, 1, title) + 10.0f;
+    float max_pill_w = fmaxf(44.0f, right_start - tx - 10.0f);
+    float max_lbl_w = fmaxf(32.0f, max_pill_w - 12.0f);
     char mode_lbl[72];
     if (S.filter_active)
-        text_ellipsis(mode_lbl, sizeof(mode_lbl), S.filter_title, 0.48f, 110.0f);
+        text_ellipsis(mode_lbl, sizeof(mode_lbl), S.filter_title, 0.48f, max_lbl_w);
     else
-        snprintf(mode_lbl, sizeof(mode_lbl), "%s", L(S_ALL));
+        text_ellipsis(mode_lbl, sizeof(mode_lbl), L(S_ALL), 0.48f, max_lbl_w);
 
     float pw = text_width(0.48f, 0, mode_lbl) + 12.0f;
     u32 pill_bg = th->ink ? COLOR_ALPHA(th->ink->pill_fill, (int)(210 * a)) : COLOR_ALPHA(theme_toggle_on(th), (int)(190 * a));
     u32 pill_fg = fade(THEME_INK(th, pill_ink, TEXT_MAIN), a);
     gfx_round_rect(tx, 16.0f, pw, 16.0f, 8.0f, pill_bg);
     text_draw(tx + 6.0f, 27.5f, 0.48f, 0, pill_fg, ALIGN_LEFT, mode_lbl);
-
-    /* Right side of Top Bar: Storage + Item count */
-    char count_buf[32];
-    snprintf(count_buf, sizeof(count_buf), L(S_F_ITEMS), s_view_n);
-    text_draw(SCREEN_W - 16.0f, 27.0f, 0.52f, 0, main_c, ALIGN_RIGHT, count_buf);
-
-    float cw = text_width(0.52f, 0, count_buf);
-    const char *st_lbl = storage_filter_label();
-    char st_short[40];
-    text_ellipsis(st_short, sizeof(st_short), st_lbl, 0.48f, 110.0f);
-    text_draw(SCREEN_W - 16.0f - cw - 10.0f, 27.0f, 0.48f, 0, dim_c, ALIGN_RIGHT, st_short);
 
     /* Sub-info line: Sort */
     char sort_line[64];
@@ -1315,7 +1343,7 @@ static void draw_hints_bar(const Theme *th, float a)
     float w = -12.0f;
     for (int i = 0; i < n; i++)
         w += 18.0f + text_width(0.54f, 0, h[i].label) + 12.0f;
-    float x = SCREEN_W - 16.0f - w, y = 255.0f;
+    float x = SCREEN_W - 16.0f - w, y = 257.0f;
     u32 lbl = fade(THEME_INK(th, text, TEXT_MAIN), a);
     u32 dark_mark = fade(DARK, a);
     u32 light_plate = fade(LIGHT, 0.96f * a);
@@ -1369,8 +1397,8 @@ static void draw_list_view(const Theme *th, float a, float slide)
             if (th->ink) {
                 theme_sel_box(th, LIST_X + 6.0f, y + 1.0f, LIST_W - 12.0f, ROW_H - 2.0f, 7.0f, fade(LIGHT, ra));
             } else {
-                gfx_round_rect(LIST_X + 6.0f, y + 1.0f, LIST_W - 12.0f, ROW_H - 2.0f, 7.0f, RGBA(30, 44, 66, (int)(175 * ra)));
-                gfx_ring(LIST_X + 6.0f, y + 1.0f, LIST_W - 12.0f, ROW_H - 2.0f, 7.0f, fade(RGBA(236, 240, 246, 245), ra));
+                gfx_round_rect(LIST_X + 6.0f, y + 1.0f, LIST_W - 12.0f, ROW_H - 2.0f, 7.0f, theme_row_fill(th, ra));
+                gfx_ring(LIST_X + 6.0f, y + 1.0f, LIST_W - 12.0f, ROW_H - 2.0f, 7.0f, theme_row_ring(th, ra));
             }
         } else if (i < s_view_n - 1 && !(i + 1 == S.sel && S.mode == MODE_LIST)) {
             u32 sep = th->ink ? COLOR_ALPHA(th->ink->border, (int)(150 * ra)) : RGBA(44, 56, 74, (int)(180 * ra));
@@ -1381,19 +1409,19 @@ static void draw_list_view(const Theme *th, float a, float slide)
         u32 dim_c = fade(sel ? THEME_INK(th, sel_ink, TEXT_DIM) : THEME_INK(th, text_dim, TEXT_DIM), ra);
 
         float text_x = LIST_X + 12.0f + slide * 0.5f;
-        float right_x = LIST_X + LIST_W - 12.0f;
+        float pad_r = (s_view_n > LIST_ROWS) ? 14.0f : 12.0f;
+        float right_x = LIST_X + LIST_W - pad_r;
         float badge_w = 0.0f;
         if (e->status != SAVE_OK) {
             const char *st = status_text(e->status);
             badge_w = text_width(0.40f, 1, st) + 8.0f;
-            u32 sc = status_color(th, e->status);
-            gfx_round_rect(right_x - badge_w, y + 5.0f, badge_w, 12.0f, 4.0f, COLOR_ALPHA(sc, (int)(48 * ra)));
-            text_draw(right_x - badge_w * 0.5f, y + 14.0f, 0.40f, 1, fade(sc, ra), ALIGN_CENTER, st);
+            draw_status_badge(th, right_x - badge_w, y + 5.0f, badge_w, 12.0f, 4.0f,
+                              0.40f, 9.0f, e->status, sel, ra);
             badge_w += 6.0f;
         }
 
         char line1[96];
-        text_ellipsis(line1, sizeof(line1), e->game_title, 0.54f, LIST_W - 24.0f - badge_w);
+        text_ellipsis(line1, sizeof(line1), e->game_title, 0.54f, LIST_W - 12.0f - pad_r - badge_w);
         text_draw(text_x, y + 14.5f, 0.54f, 0, main_c, ALIGN_LEFT, line1);
 
         char sz[24] = "...";
@@ -1402,21 +1430,16 @@ static void draw_list_view(const Theme *th, float a, float slide)
         float sz_w = text_width(0.45f, 0, sz);
         text_draw(right_x, y + 27.5f, 0.45f, 0, dim_c, ALIGN_RIGHT, sz);
 
-        const char *sub = e->save_title[0] ? e->save_title : e->folder;
+        const char *sub = save_subtitle(e);
         char line2[96];
-        text_ellipsis(line2, sizeof(line2), sub, 0.45f, LIST_W - 28.0f - sz_w);
+        text_ellipsis(line2, sizeof(line2), sub, 0.45f, LIST_W - 16.0f - pad_r - sz_w);
         text_draw(text_x, y + 27.5f, 0.45f, 0, dim_c, ALIGN_LEFT, line2);
     }
     gfx_clip_reset();
 
-    if (s_view_n > LIST_ROWS) {
-        float bh = LIST_ROWS * ROW_H - 4.0f;
-        float th_bar = clampf(bh * LIST_ROWS / s_view_n, 14.0f, bh);
-        float frac = clampf((S.scroll / ROW_H) / (s_view_n - LIST_ROWS), 0.0f, 1.0f);
-        float ty = inner_top + 2.0f + (bh - th_bar) * frac;
-        u32 bar = th->ink ? COLOR_ALPHA(th->ink->shadow, 140) : RGBA(255, 255, 255, 70);
-        gfx_round_rect(LIST_X + LIST_W - 5.0f, ty, 3.0f, th_bar, 1.5f, fade(bar, a));
-    }
+    if (s_view_n > LIST_ROWS)
+        ui_draw_scrollbar(LIST_X + LIST_W - 5.0f, inner_top + 2.0f,
+                          LIST_ROWS * ROW_H - 4.0f, S.scroll, LIST_ROWS * ROW_H, s_view_n * ROW_H, a);
 
     /* Right preview card */
     draw_card(th, PREV_X, PREV_Y, PREV_W, PREV_H, 10.0f, a);
@@ -1433,11 +1456,11 @@ static void draw_list_view(const Theme *th, float a, float slide)
     u32 dim_c = fade(THEME_INK(th, text_dim, TEXT_DIM), a);
 
     char tbuf[96];
-    text_ellipsis(tbuf, sizeof(tbuf), cur->game_title, 0.56f, pw);
+    text_ellipsis_bold(tbuf, sizeof(tbuf), cur->game_title, 0.56f, 1, pw);
     text_draw(px, py, 0.56f, 1, main_c, ALIGN_LEFT, tbuf);
     py += 14.0f;
 
-    text_ellipsis(tbuf, sizeof(tbuf), cur->save_title[0] ? cur->save_title : cur->folder, 0.48f, pw);
+    text_ellipsis(tbuf, sizeof(tbuf), save_subtitle(cur), 0.48f, pw);
     text_draw(px, py, 0.48f, 0, dim_c, ALIGN_LEFT, tbuf);
     py += 14.0f;
 
@@ -1464,10 +1487,9 @@ static void draw_list_view(const Theme *th, float a, float slide)
 
     if (cur->status != SAVE_OK) {
         const char *st = status_text(cur->status);
-        u32 sc = status_color(th, cur->status);
         float sw = text_width(0.46f, 1, st) + 12.0f;
-        gfx_round_rect(px, PREV_Y + PREV_H - 22.0f, sw, 14.0f, 5.0f, COLOR_ALPHA(sc, (int)(55 * a)));
-        text_draw(px + sw * 0.5f, PREV_Y + PREV_H - 12.0f, 0.46f, 1, fade(sc, a), ALIGN_CENTER, st);
+        draw_status_badge(th, px, PREV_Y + PREV_H - 22.0f, sw, 14.0f, 5.0f,
+                          0.46f, 10.0f, cur->status, 0, a);
     } else {
         const char *loc = L(cur->storage == SAVE_DEV_EF0 ? S_F_INTERNAL : S_F_MS);
         text_draw(px, PREV_Y + PREV_H - 12.0f, 0.44f, 0, dim_c, ALIGN_LEFT, loc);
@@ -1490,7 +1512,7 @@ static void draw_details_view(const Theme *th, float a, float slide)
     draw_save_icon(th, DET_LEFT_X + slide, iy, DET_LEFT_W, ih, idx, a);
 
     char lines[3][96];
-    int nl = text_wrap(e->game_title, 0.58f, DET_LEFT_W, lines, 3);
+    int nl = text_wrap_bold(e->game_title, 0.58f, 1, DET_LEFT_W, lines, 3);
     float ty = iy + ih + 18.0f;
     for (int i = 0; i < nl; i++) {
         text_draw(DET_LEFT_X + slide, ty + i * 14.0f, 0.58f, 1, main_c, ALIGN_LEFT, lines[i]);
@@ -1502,16 +1524,16 @@ static void draw_details_view(const Theme *th, float a, float slide)
     }
     if (e->status != SAVE_OK) {
         const char *st = status_text(e->status);
-        u32 sc = status_color(th, e->status);
         float sw = text_width(0.48f, 1, st) + 12.0f;
-        gfx_round_rect(DET_LEFT_X + slide, ty, sw, 15.0f, 5.0f, COLOR_ALPHA(sc, (int)(55 * a)));
-        text_draw(DET_LEFT_X + slide + sw * 0.5f, ty + 10.5f, 0.48f, 1, fade(sc, a), ALIGN_CENTER, st);
+        draw_status_badge(th, DET_LEFT_X + slide, ty, sw, 15.0f, 5.0f,
+                          0.48f, 10.5f, e->status, 0, a);
     }
 
     /* Right column: scrollable details card */
     draw_card(th, DET_RIGHT_X, DET_RIGHT_Y, DET_RIGHT_W, DET_RIGHT_H, 10.0f, a);
     float top_clip = DET_RIGHT_Y + 6.0f;
     float bot_clip = top_clip + DET_ROWS * DET_ROW_H;
+    float det_pad_r = (S.det_n > DET_ROWS) ? 14.0f : 12.0f;
     gfx_clip(DET_RIGHT_X + 2.0f, top_clip - 2.0f, DET_RIGHT_W - 4.0f, DET_ROWS * DET_ROW_H + 4.0f);
 
     float top_y = top_clip - S.det_scroll;
@@ -1529,8 +1551,8 @@ static void draw_details_view(const Theme *th, float a, float slide)
             if (th->ink) {
                 theme_sel_box(th, DET_RIGHT_X + 6.0f, y, DET_RIGHT_W - 12.0f, DET_ROW_H, 6.0f, fade(LIGHT, ra));
             } else {
-                gfx_round_rect(DET_RIGHT_X + 6.0f, y, DET_RIGHT_W - 12.0f, DET_ROW_H, 6.0f, RGBA(30, 44, 66, (int)(175 * ra)));
-                gfx_ring(DET_RIGHT_X + 6.0f, y, DET_RIGHT_W - 12.0f, DET_ROW_H, 6.0f, fade(RGBA(236, 240, 246, 245), ra));
+                gfx_round_rect(DET_RIGHT_X + 6.0f, y, DET_RIGHT_W - 12.0f, DET_ROW_H, 6.0f, theme_row_fill(th, ra));
+                gfx_ring(DET_RIGHT_X + 6.0f, y, DET_RIGHT_W - 12.0f, DET_ROW_H, 6.0f, theme_row_ring(th, ra));
             }
         } else if (i < S.det_n - 1 && !(i + 1 == S.det_sel && S.mode == MODE_DETAILS)) {
             u32 sep = th->ink ? COLOR_ALPHA(th->ink->border, (int)(140 * ra)) : RGBA(44, 56, 74, (int)(170 * ra));
@@ -1545,13 +1567,16 @@ static void draw_details_view(const Theme *th, float a, float slide)
         if (r->label[0])
             text_draw(DET_RIGHT_X + 12.0f, y + 16.0f, ls, 0, lc, ALIGN_LEFT, r->label);
 
-        float max_vw = r->label[0] ? (DET_RIGHT_W - 122.0f) : (DET_RIGHT_W - 28.0f);
+        float max_vw = r->label[0] ? (DET_RIGHT_W - 110.0f - det_pad_r) : (DET_RIGHT_W - 16.0f - det_pad_r);
         char shown[160];
         float vs = text_fit(0.52f, 0.42f, 0, max_vw, r->value);
         text_ellipsis(shown, sizeof(shown), r->value, vs, max_vw);
-        text_draw(DET_RIGHT_X + DET_RIGHT_W - 12.0f, y + 16.0f, vs, 0, vc, ALIGN_RIGHT, shown);
+        text_draw(DET_RIGHT_X + DET_RIGHT_W - det_pad_r, y + 16.0f, vs, 0, vc, ALIGN_RIGHT, shown);
     }
     gfx_clip_reset();
+    if (S.det_n > DET_ROWS)
+        ui_draw_scrollbar(DET_RIGHT_X + DET_RIGHT_W - 5.0f, top_clip + 2.0f,
+                          DET_ROWS * DET_ROW_H - 4.0f, S.det_scroll, DET_ROWS * DET_ROW_H, S.det_n * DET_ROW_H, a);
 }
 
 static void draw_options_menu(const Theme *th)
@@ -1694,10 +1719,10 @@ void savedata_draw(void)
 {
     const Theme *th = theme_cur();
     static const float neutral[3] = { 120, 120, 120 };
-    float a = S.open, slide = (1.0f - a) * 10.0f;
+    float a = S.open, slide = g_reduce_motion ? 0.0f : (1.0f - a) * 10.0f;
 
     gfx_begin(THEME_INK(th, panel_alt, RGBA(9, 13, 19, 255)));
-    ui_draw_calm_backdrop(th, S.time, neutral, 0);
+    ui_draw_calm_backdrop(th, g_reduce_motion ? 0.0f : S.time, neutral, 0);
 
     if (S.mode == MODE_DETAILS || ((S.mode == MODE_CONFIRM_DEL || S.mode == MODE_PROTECTED_WARN) && S.prev_mode == MODE_DETAILS)) {
         draw_details_view(th, a, slide);
@@ -1706,20 +1731,14 @@ void savedata_draw(void)
         draw_list_view(th, a, slide);
     }
 
+    ui_draw_footer_bar(a);
     draw_hints_bar(th, a);
     draw_options_menu(th);
     draw_confirm_modal(th);
     draw_protected_modal(th);
 
-    if (S.toast_time > 0) {
-        float ta = clampf(S.toast_time / 0.4f, 0.0f, 1.0f);
-        float tw = text_width(0.6f, 0, S.toast) + 30.0f;
-        gfx_round_rect((SCREEN_W - tw) * 0.5f, 128.0f, tw, 26.0f, 7.0f,
-                       COLOR_ALPHA(THEME_INK(th, graphite, RGBA(44, 45, 52, 255)), (int)(245 * ta)));
-        text_draw(SCREEN_W * 0.5f, 145.0f, 0.6f, 0,
-                  COLOR_ALPHA(THEME_INK(th, text_inverse, RGBA(240, 240, 245, 255)), (int)(255 * ta)),
-                  ALIGN_CENTER, S.toast);
-    }
+    if (S.toast_time > 0)
+        ui_draw_toast_pill(S.toast, clampf(S.toast_time / 0.4f, 0.0f, 1.0f));
 
     osd_draw();
     if (a < 1.0f)

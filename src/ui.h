@@ -100,6 +100,7 @@ typedef struct {
     int pic_tex_for;     /* bildens index, -1 = ingen */
     float pic_fade;
     int pic_viewing;     /* 1 = helskärmsvisning i Bild-fliken */
+    float fs_hud;        /* auto-hide HUD timer in fullscreen image/video preview */
 
     /* videor (TAB_VIDEO) */
     int vid_sel;
@@ -210,6 +211,8 @@ void ui_draw_top_bar_for(int active_tab, int in_settings, float alpha, float ani
 void ui_draw_calm_backdrop(const Theme *t, float time, const float accent[3], int allow_wallpaper);
 /* Enhetlig dockad fotlist längs nederkanten som delas med inställningarna. */
 void ui_draw_footer_bar(float alpha);
+float ui_draw_key_cap(float x, float y, const char *key, float alpha);
+void ui_draw_scrollbar(float x, float y, float h, float scroll, float visible, float total, float alpha);
 /* Förrenderade ikoner (tools/make_icons.ps1): kategorier 16 x 16, Control Center 24 x 24. */
 enum {
     UI_ICON_CAT_PSP5, UI_ICON_CAT_THEME, UI_ICON_CAT_CUSTOMIZE, UI_ICON_CAT_PERF, UI_ICON_CAT_SYSTEM,
@@ -218,6 +221,7 @@ enum {
 };
 void ui_draw_mask_icon(int id, float cx, float cy, u32 color);
 void ui_toast(Ui *ui, const char *msg);
+void ui_draw_toast_pill(const char *msg, float alpha);
 /* Öppnar Control Center (HOME) och stänger andra paneler. */
 void ui_open_cc(Ui *ui);
 

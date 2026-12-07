@@ -59,10 +59,10 @@
 #define GRID_BOTTOM FOOTER_Y /* rutnätet klipps här, ovanför fotlisten */
 
 /* bilder/videor: lista till vänster, förhandsvisning till höger */
-#define MLIST_Y       50.0f
-#define MROW_H        26.0f
+#define MLIST_Y       54.0f
+#define MROW_H        25.0f
 #define MROWS         7
-#define PANEL_X       306.0f
+#define PANEL_X       274.0f
 
 /* musik: låtlista / album- & mapprutnät till vänster, "spelas nu" till höger */
 #define MUSIC_LIST_X   12.0f
@@ -2265,6 +2265,10 @@ static void update_pictures(Ui *ui, const UiInput *in, float dt)
     }
 
     if (ui->pic_viewing) {
+        if (in->pressed & ~(PSP_CTRL_CIRCLE | PSP_CTRL_CROSS))
+            ui->fs_hud = 3.2f;
+        else
+            ui->fs_hud = fmaxf(0.0f, ui->fs_hud - dt);
         int dir = (in->pressed & PSP_CTRL_RIGHT) ? 1 : (in->pressed & PSP_CTRL_LEFT) ? -1 : 0;
         if (dir) {
             ui->pic_sel = (ui->pic_sel + dir + n) % n;
@@ -2304,6 +2308,7 @@ static void update_pictures(Ui *ui, const UiInput *in, float dt)
                     sound_play(SND_ERROR);
                 } else {
                     ui->pic_viewing = 1;
+                    ui->fs_hud = 3.2f;
                     ui->pic_still = 1.0f;
                     sound_play(SND_OPEN);
                 }
@@ -2651,6 +2656,10 @@ static void update_videos(Ui *ui, const UiInput *in, float dt)
     }
 
     if (ui->vid_viewing) {
+        if (in->pressed & ~(PSP_CTRL_CIRCLE | PSP_CTRL_CROSS))
+            ui->fs_hud = 3.2f;
+        else
+            ui->fs_hud = fmaxf(0.0f, ui->fs_hud - dt);
         int dir = (in->pressed & PSP_CTRL_RIGHT) ? 1 : (in->pressed & PSP_CTRL_LEFT) ? -1 : 0;
         if (dir) {
             ui->vid_sel = (ui->vid_sel + dir + n) % n;
@@ -2701,6 +2710,7 @@ static void update_videos(Ui *ui, const UiInput *in, float dt)
                 }
             } else {
                 ui->vid_viewing = 1;
+                ui->fs_hud = 3.2f;
                 ui->vid_still = 1.0f;
                 sound_play(SND_OPEN);
             }
@@ -3795,17 +3805,12 @@ void ui_draw_calm_backdrop(const Theme *t, float time, const float accent[3], in
 
 static void draw_background(Ui *ui)
 {
-    int calm_bg = ui->tab == TAB_GAMES || ui->tab == TAB_APPS || ui->tab == TAB_LIBRARY || ui->tab == TAB_MUSIC;
     int has_art = ui->bg_cur != NULL || ui->bg_old != NULL;
 
-    /* Visa lugn temabakgrund som grund på huvudflikarna, men låt spelets bakgrundsbild (PIC1)
+    /* Visa lugn temabakgrund som grund på flikarna, men låt spelets bakgrundsbild (PIC1)
      * tonas in ovanpå när "Spelens bilder i bakgrunden" (g_theme_art) är aktiverat. */
-    if (!ui->bg_cur || (ui->bg_fade < 1 && !ui->bg_old)) {
-        if (calm_bg)
-            ui_draw_calm_backdrop(theme_cur(), g_reduce_motion ? 0.0f : ui->time, ui->accent, 1);
-        else
-            draw_spotlight(ui->accent, ui->time);
-    }
+    if (!ui->bg_cur || (ui->bg_fade < 1 && !ui->bg_old))
+        ui_draw_calm_backdrop(theme_cur(), g_reduce_motion ? 0.0f : ui->time, ui->accent, 1);
 
     if (has_art) {
         const u32 tint = RGBA(205, 205, 210, 0);
@@ -3913,8 +3918,7 @@ static void draw_icon(const unsigned char *alpha, Texture **tex, float cx, float
     draw_icon_n(alpha, ICON_N, tex, cx, cy, c);
 }
 
-/* Förrenderade ikoner som även inställningarna använder (kategorier, Control Center). */
-void ui_draw_mask_icon(int id, float cx, float cy, u32 c)
+static Texture *mask_tex_get(int id)
 {
     static const unsigned char *const masks[UI_ICON_COUNT] = {
         ICON_CAT_PSP5, ICON_CAT_THEME, ICON_CAT_CUSTOMIZE, ICON_CAT_PERF, ICON_CAT_SYSTEM, ICON_CAT_PLUGINS,
@@ -3922,9 +3926,26 @@ void ui_draw_mask_icon(int id, float cx, float cy, u32 c)
         ICON_MEDIA_IMAGE, ICON_MEDIA_MUSIC, ICON_MEDIA_VIDEO, ICON_LIBRARY_GAME
     };
     if (id < 0 || id >= UI_ICON_COUNT)
+        return NULL;
+    int n = id >= UI_ICON_MEDIA_IMAGE ? ICON_MEDIA_N : id >= UI_ICON_CC_USB ? ICON_CC_N : ICON_N;
+    if (!s_mask_tex[id] && (s_mask_tex[id] = tex_create(n, n, GU_PSM_8888))) {
+        u32 *px = s_mask_tex[id]->data;
+        for (int row = 0; row < n; row++)
+            for (int col = 0; col < n; col++)
+                px[row * s_mask_tex[id]->stride + col] = RGBA(255, 255, 255, masks[id][row * n + col]);
+        tex_flush(s_mask_tex[id]);
+    }
+    return s_mask_tex[id];
+}
+
+/* Förrenderade ikoner som även inställningarna använder (kategorier, Control Center). */
+void ui_draw_mask_icon(int id, float cx, float cy, u32 c)
+{
+    Texture *tex = mask_tex_get(id);
+    if (!tex)
         return;
     int n = id >= UI_ICON_MEDIA_IMAGE ? ICON_MEDIA_N : id >= UI_ICON_CC_USB ? ICON_CC_N : ICON_N;
-    draw_icon_n(masks[id], n, &s_mask_tex[id], cx, cy, c);
+    gfx_tex_1to1(tex, cx - n / 2.0f, cy - n / 2.0f, c);
 }
 
 static void draw_large_mask_icon(int id, float cx, float cy, float size, u32 c)
@@ -4331,6 +4352,21 @@ void ui_draw_footer_bar(float a)
     gfx_rect(0.0f, FOOTER_Y, SCREEN_W, 1.0f, line);
 }
 
+void ui_draw_scrollbar(float x, float y, float h, float scroll, float visible, float total, float alpha)
+{
+    if (total <= visible || h <= 4.0f || alpha <= 0.01f)
+        return;
+    const Theme *t = theme_cur();
+    float th = clampf(h * visible / total, 12.0f, h);
+    float max_s = total - visible;
+    float frac = max_s > 0.0f ? clampf(scroll / max_s, 0.0f, 1.0f) : 0.0f;
+    float ty = y + (h - th) * frac;
+    u32 track = t->ink ? COLOR_ALPHA(t->ink->border, (int)(75 * alpha)) : RGBA(255, 255, 255, (int)(28 * alpha));
+    u32 thumb = t->ink ? COLOR_ALPHA(t->ink->shadow, (int)(165 * alpha)) : RGBA(255, 255, 255, (int)(95 * alpha));
+    gfx_round_rect(x, y, 3.0f, h, 1.5f, track);
+    gfx_round_rect(x, ty, 3.0f, th, 1.5f, thumb);
+}
+
 static float hints_total_width(const Ui *ui);
 
 static void games_card_geom(float d, float *x, float *y, float *w, float *h, float *r, float *alpha_mul)
@@ -4415,6 +4451,11 @@ static void draw_games_card(Ui *ui, int list_index, int is_library, float x, flo
                   with_alpha(THEME_INK(th, text_inverse, TEXT_MAIN), la), ALIGN_CENTER, L(S_TAB_LIBRARY));
     }
 
+    if (ring_alpha > 0.02f && focus > 0.05f) {
+        u32 ring_col = th->ink ? th->ink->sel_edge : LIGHT;
+        gfx_ring(x - 1.5f, y - 1.5f, w + 3.0f, h + 3.0f, r + 1.5f,
+                 with_alpha(ring_col, ring_alpha * focus * 0.92f));
+    }
 }
 
 static void draw_games_redesign(Ui *ui)
@@ -4433,16 +4474,6 @@ static void draw_games_redesign(Ui *ui)
     int sel = ui->sel[ui->tab];
     if (sel < 0) sel = 0;
     if (sel > max_sel) sel = max_sel;
-    if (ui->cat[ui->tab] > 0) {
-        const char *ct = cat_title(ui->cat[ui->tab]);
-        float cw = text_width(0.46f, 0, ct) + 14;
-        u32 cpill = th->ink      ? COLOR_ALPHA(th->ink->pill_fill, (int)(220 * ui_a))
-                  : g_theme == 0 ? RGBA(37, 84, 150, (int)(200 * ui_a))
-                                 : COLOR_ALPHA(theme_toggle_on(th), (int)(200 * ui_a));
-        gfx_round_rect(LIB_MARGIN, 148, cw, 16, 8, cpill);
-        text_draw(LIB_MARGIN + 7, 159.5f, 0.46f, 0,
-                  with_alpha(THEME_INK(th, pill_ink, TEXT_MAIN), ui_a), ALIGN_LEFT, ct);
-    }
 
     int total = has_lib ? v->count + 1 : v->count; /* +1 för Spelbibliotek-kortet längst till höger */
     int first = (int)floorf(ui->pos) - 1, last = (int)floorf(ui->pos) + 4;
@@ -4490,19 +4521,34 @@ static void draw_games_redesign(Ui *ui)
     int selected = is_library ? -1 : v->idx[sel];
     float la = smooth(ui->label_anim);
     const char *raw_title = is_library ? L(S_TAB_LIBRARY) : ui->list->items[selected].title;
+    int active_cat = ui->cat[ui->tab];
+    const char *cat_lbl = active_cat > 0 ? cat_title(active_cat) : NULL;
+    float cat_w = cat_lbl ? text_width(0.46f, 0, cat_lbl) + 14.0f : 0.0f;
     static char gr_name[96], gr_src[128];
-    static int gr_for = -2;
+    static int gr_for = -2, gr_cat = -1;
     static float gr_sz;
-    float name_w = 380.0f;
-    if (gr_for != selected || strcmp(gr_src, raw_title) != 0) {
+    float name_w = (SCREEN_W - 2.0f * LIB_MARGIN) - (cat_lbl ? cat_w + 12.0f : 0.0f);
+    if (gr_for != selected || gr_cat != active_cat || strcmp(gr_src, raw_title) != 0) {
         snprintf(gr_src, sizeof(gr_src), "%s", raw_title);
         text_ellipsis(gr_name, sizeof(gr_name), raw_title, 0.66f, name_w);
         gr_sz = text_fit(0.66f, 0.48f, 1, name_w, gr_name);
         gr_for = selected;
+        gr_cat = active_cat;
     }
+    float title_x = LIB_MARGIN + (1.0f - la) * 14.0f;
     u32 title_col = ink_over_art(th, th->ink ? th->ink->text : TEXT_MAIN, TEXT_MAIN, art_a);
-    text_draw(LIB_MARGIN + (1.0f - la) * 14.0f, 138.0f, gr_sz, 1,
+    text_draw(title_x, 138.0f, gr_sz, 1,
               with_alpha(title_col, ui_a * la), ALIGN_LEFT, gr_name);
+    if (cat_lbl) {
+        float cx_p = title_x + text_width(gr_sz, 1, gr_name) + 10.0f;
+        float cy_p = 124.5f;
+        u32 cpill = th->ink      ? COLOR_ALPHA(th->ink->pill_fill, (int)(220 * ui_a))
+                  : g_theme == 0 ? RGBA(37, 84, 150, (int)(200 * ui_a))
+                                 : COLOR_ALPHA(theme_toggle_on(th), (int)(200 * ui_a));
+        gfx_round_rect(cx_p, cy_p, cat_w, 16.0f, 8.0f, cpill);
+        text_draw(cx_p + 7.0f, cy_p + 11.5f, 0.46f, 0,
+                  with_alpha(THEME_INK(th, pill_ink, TEXT_MAIN), ui_a), ALIGN_LEFT, cat_lbl);
+    }
 
     int confirm = ui->confirm_circle ? BTN_CIRCLE : BTN_CROSS;
     float fy = 257.0f;
@@ -4527,13 +4573,32 @@ static void draw_games_redesign(Ui *ui)
         {
             float oa = ui_a * (1.0f - smooth(ui->menu_anim));
             float max_opt = SCREEN_W - LIB_MARGIN - hints_total_width(ui) - 14.0f - (lx + 17.0f);
-            if (oa > 0.02f && max_opt > 24.0f) {
-                float osz = text_fit(0.56f, 0.40f, 0, max_opt, L(S_OPTIONS));
-                theme_button(th, lx + 6.5f, fy, 6.5f, BTN_SQUARE, 0,
-                             with_alpha(LIGHT, 0.96f * oa), with_alpha(DARK, oa));
-                u32 opt_col = th->ink ? COLOR_ALPHA(th->ink->text, (int)(245 * oa))
-                                      : RGBA(218, 224, 235, (int)(238 * oa));
-                text_draw(lx + 17.0f, fy + 4.5f, osz, 0, opt_col, ALIGN_LEFT, L(S_OPTIONS));
+            if (oa > 0.02f) {
+                if (max_opt >= 30.0f) {
+                    float osz = text_fit(0.56f, 0.40f, 0, max_opt, L(S_OPTIONS));
+                    theme_button(th, lx + 6.5f, fy, 6.5f, BTN_SQUARE, 0,
+                                 with_alpha(LIGHT, 0.96f * oa), with_alpha(DARK, oa));
+                    u32 opt_col = th->ink ? COLOR_ALPHA(th->ink->text, (int)(245 * oa))
+                                          : RGBA(218, 224, 235, (int)(238 * oa));
+                    text_draw(lx + 17.0f, fy + 4.5f, osz, 0, opt_col, ALIGN_LEFT, L(S_OPTIONS));
+                } else {
+                    /* Footer is crowded (e.g. SELECT Categories active): keep Options reachable above footer. */
+                    const char *olbl = L(S_OPTIONS);
+                    float ow = 13.0f + 5.0f + text_width(0.52f, 0, olbl) + 16.0f;
+                    float ox = LIB_MARGIN, oy = FOOTER_Y - 22.0f;
+                    u32 pill_br = th->ink ? COLOR_ALPHA(th->ink->border, (int)(210 * oa))
+                                          : RGBA(255, 255, 255, (int)(45 * oa));
+                    u32 pill_bg = th->ink && !th->ink->dark && art_a <= 0.3f
+                                ? COLOR_ALPHA(th->ink->panel, (int)(232 * oa))
+                                : RGBA(0, 0, 0, (int)(145 * oa));
+                    gfx_round_rect(ox, oy, ow, 18.0f, 9.0f, pill_br);
+                    gfx_round_rect(ox + 1.0f, oy + 1.0f, ow - 2.0f, 16.0f, 8.0f, pill_bg);
+                    theme_button(th, ox + 12.5f, oy + 9.0f, 5.5f, BTN_SQUARE,
+                                 art_a > 0.3f || !th->ink || th->ink->dark,
+                                 with_alpha(LIGHT, 0.96f * oa), with_alpha(DARK, oa));
+                    u32 opt_col = ink_over_art(th, th->ink ? th->ink->text : TEXT_MAIN, TEXT_MAIN, art_a);
+                    text_draw(ox + 21.5f, oy + 12.5f, 0.52f, 0, with_alpha(opt_col, oa), ALIGN_LEFT, olbl);
+                }
             }
         }
     } else {
@@ -4671,21 +4736,27 @@ static void draw_details(Ui *ui)
     text_draw(mx + 19, my + 4.5f, 0.6f, 0, with_alpha(title_col, oa), ALIGN_LEFT, L(S_OPTIONS));
 }
 
-/* Media-raden: tre PS5-kort för Musik, Bilder och Videor */
-static void draw_media_card(int kind, float x, float y, float w, float h, float focus, float alpha)
+/* Media-raden: tre PS5-kort för Musik, Bilder och Videor i samma stil som Games/Apps */
+static void draw_media_card(int kind, float x, float y, float w, float h, float r, float focus, float alpha)
 {
     const Theme *th = theme_cur();
-    float r = lerpf(5.0f, BIG_R, (w - SMALL_W) / (BIG_W - SMALL_W));
-    float s = w / BIG_W;
-    gfx_glow(x + 1, y + 3, w - 2, h - 2, 5 + 4 * focus, RGBA(0, 0, 0, (int)(130 * alpha)));
+    float s = w / (float)ICON_W;
+    float f = smooth(focus);
+    gfx_glow(x, y + lerpf(2.0f, 3.0f, f), w, h, lerpf(4.0f, 8.0f, f),
+             RGBA(0, 0, 0, (int)(lerpf(85.0f, 125.0f, f) * alpha)));
     u32 cc = th->card;
     u32 bg = th->ink ? COLOR_ALPHA(th->ink->panel, (int)(242 * alpha))
                      : RGBA((cc & 0xFF) + 6, ((cc >> 8) & 0xFF) + 7, ((cc >> 16) & 0xFF) + 12, (int)(238 * alpha));
     gfx_round_rect(x, y, w, h, r, bg);
-    float cx = x + w / 2, cy = y + h / 2;
-    u32 ic = COLOR_ALPHA(theme_toggle_on(th), (int)((185 + 65 * focus) * alpha));
+    float cx = x + w * 0.5f, cy = y + h * 0.5f;
+    u32 ic = COLOR_ALPHA(theme_toggle_on(th), (int)((185 + 65 * f) * alpha));
     static const int media_icons[3] = { UI_ICON_MEDIA_MUSIC, UI_ICON_MEDIA_IMAGE, UI_ICON_MEDIA_VIDEO };
-    draw_large_mask_icon(media_icons[kind], cx, cy, 54.0f * s, ic);
+    draw_large_mask_icon(media_icons[kind], cx, cy, 58.0f * s, ic);
+    if (alpha > 0.02f && focus > 0.05f) {
+        u32 ring_col = th->ink ? th->ink->sel_edge : LIGHT;
+        gfx_ring(x - 1.5f, y - 1.5f, w + 3.0f, h + 3.0f, r + 1.5f,
+                 with_alpha(ring_col, alpha * focus * 0.92f));
+    }
 }
 
 static void draw_media_row(Ui *ui)
@@ -4701,34 +4772,30 @@ static void draw_media_row(Ui *ui)
             if ((p == nearest) != (pass == 1))
                 continue;
             float d = p - ui->pos;
-            float x, y, w, h;
-            card_geometry(d, &x, &w, &h, &y);
-            float focus = 1 - clampf(fabsf(d), 0, 1);
-            float alpha = row_alpha * (d < -0.5f ? clampf(1.5f + d, 0, 1) : 1);
-            draw_media_card(kinds[p], x, y, w, h, focus, alpha);
+            float x, y, w, h, r, amul;
+            games_card_geom(d, &x, &y, &w, &h, &r, &amul);
+            float focus = clampf(1.0f - fabsf(d), 0.0f, 1.0f);
+            draw_media_card(kinds[p], x, y, w, h, r, focus, row_alpha * amul);
         }
     }
 
     u32 title_col = ink_over_art(th, th->ink ? th->ink->text : TEXT_MAIN, TEXT_MAIN, art_a);
-    u32 dim_col = ink_over_art(th, th->ink ? th->ink->text_dim : TEXT_DIM, TEXT_DIM, art_a);
+    u32 foot_dim = th->ink ? COLOR_ALPHA(th->ink->text_dim, (int)(240 * row_alpha)) : RGBA(203, 213, 225, (int)(225 * row_alpha));
     float la = smooth(ui->label_anim);
-    text_draw(SMALL_X + (1 - la) * 8, LABEL_Y, ui->label_size, 0, with_alpha(title_col, la * row_alpha),
-              ALIGN_LEFT, ui->label);
+    text_draw(LIB_MARGIN + (1.0f - la) * 14.0f, 138.0f, 0.66f, 1,
+              with_alpha(title_col, la * row_alpha), ALIGN_LEFT, ui->label);
 
     static const char *const badges[3] = { "MP3", "IMG", "VIDEO" };
     int counts[3] = { music_count(), s_npics, s_nvids };
     int sel = clampf(ui->sel[TAB_MEDIA], 0, nm - 1);
     int kind = kinds[sel];
-    const char *badge = badges[kind];
-    float bw = text_width(0.5f, 1, badge) + 12, y = 206;
-    gfx_round_rect(MARGIN, y, bw, 15, 3, with_alpha(THEME_INK(th, pill_fill, LIGHT), 0.92f * row_alpha));
-    text_draw(MARGIN + bw / 2, y + 11, 0.5f, 1, with_alpha(THEME_INK(th, pill_ink, DARK), row_alpha), ALIGN_CENTER, badge);
+    float bw = draw_meta_badge(LIB_MARGIN, 251.0f, badges[kind], row_alpha);
     char cnt[32];
     if (kind > 0 && media_loading())
         snprintf(cnt, sizeof(cnt), "...");
     else
         snprintf(cnt, sizeof(cnt), "%d", counts[kind]);
-    text_draw(MARGIN + bw + 8, y + 11.5f, 0.62f, 0, with_alpha(dim_col, row_alpha), ALIGN_LEFT, cnt);
+    text_draw(LIB_MARGIN + bw + 8.0f, 260.5f, 0.54f, 0, foot_dim, ALIGN_LEFT, cnt);
 }
 
 /* Alternativmenyn (□): en panel nere till vänster, över Starta-knappen, med kortets namn,
@@ -4826,13 +4893,16 @@ static float key_cap(float x, float y, const char *key, float a)
     return kw;
 }
 
+float ui_draw_key_cap(float x, float y, const char *key, float alpha)
+{
+    return key_cap(x, y, key, alpha);
+}
+
 static float hints_width_for(float tab_size)
 {
     float lw = key_cap_width("L"), rw = key_cap_width("R");
     return lw + 2.0f + rw + 6.0f + text_width(tab_size, 0, L(S_HINT_TAB));
 }
-
-static float hints_width(void);
 
 static const char *hints_confirm_label(const Ui *ui)
 {
@@ -4846,9 +4916,10 @@ static const char *hints_confirm_label(const Ui *ui)
     return NULL;
 }
 
-static const char *hints_triangle_label(const Ui *ui, int figma)
+static const char *hints_triangle_label(const Ui *ui)
 {
-    if (!figma || ui->tab == TAB_MUSIC || (ui->moving && (ui->tab == TAB_GAMES || ui->tab == TAB_APPS)))
+    int has_tri = ui->tab == TAB_GAMES || ui->tab == TAB_APPS || ui->tab == TAB_LIBRARY || ui->tab == TAB_MEDIA;
+    if (!has_tri || (ui->moving && (ui->tab == TAB_GAMES || ui->tab == TAB_APPS)))
         return NULL;
     if (g_btn_triangle == 0)
         return L(S_SEARCH);
@@ -4870,11 +4941,10 @@ static const char *hints_select_label(const Ui *ui)
 
 static float hints_total_width(const Ui *ui)
 {
-    int figma = ui->tab == TAB_GAMES || ui->tab == TAB_APPS || ui->tab == TAB_LIBRARY || ui->tab == TAB_MEDIA || ui->tab == TAB_MUSIC;
-    const char *tri = hints_triangle_label(ui, figma);
+    const char *tri = hints_triangle_label(ui);
     const char *sel = hints_select_label(ui);
     const char *conf = hints_confirm_label(ui);
-    float base = figma ? hints_width_for(0.56f) : hints_width();
+    float base = hints_width_for(0.56f);
     float sw = tri ? 29.0f + text_width(0.56f, 0, tri) : 0.0f;
     float cw = conf ? 29.0f + text_width(0.56f, 0, conf) : 0.0f;
     float catw = sel ? 12.0f + key_cap_width("SELECT") + 5.0f + text_width(0.56f, 0, sel) : 0.0f;
@@ -4884,34 +4954,22 @@ static float hints_total_width(const Ui *ui)
 static void draw_hints(Ui *ui)
 {
     const Theme *t = theme_cur();
-    float art_a = ui_art_alpha(ui);
     float a = ui->intro * (ui->launch < 0 ? 1 : 1 - smooth(ui->launch * 2));
     const char *tab = L(S_HINT_TAB);
-    int figma = ui->tab == TAB_GAMES || ui->tab == TAB_APPS || ui->tab == TAB_LIBRARY || ui->tab == TAB_MEDIA || ui->tab == TAB_MUSIC;
-    const char *tri = hints_triangle_label(ui, figma);
+    const char *tri = hints_triangle_label(ui);
     const char *sel = hints_select_label(ui);
     const char *conf = hints_confirm_label(ui);
-    float tab_sz = figma ? 0.56f : 0.60f;
+    const float tab_sz = 0.56f;
     float w = hints_total_width(ui);
-    float x = SCREEN_W - (figma ? LIB_MARGIN : MARGIN) - w, y = figma ? 257.0f : 246.0f;
+    float x = SCREEN_W - LIB_MARGIN - w, y = 257.0f;
 
-    int on_dark = !figma && (!t->ink || t->ink->dark || art_a > 0.3f);
-    if (!figma) {
-        if (t->ink && !t->ink->dark && art_a <= 0.3f) {
-            gfx_round_rect(x - 9, y - 11, w + 18, 22, 11, COLOR_ALPHA(t->ink->border, (int)(230 * a)));
-            gfx_round_rect(x - 8, y - 10, w + 16, 20, 10, COLOR_ALPHA(t->ink->panel, (int)(235 * a)));
-        } else {
-            gfx_round_rect(x - 9, y - 11, w + 18, 22, 11, RGBA(0, 0, 0, (int)(120 * a)));
-        }
-    }
-    u32 label_col = figma ? (t->ink ? COLOR_ALPHA(t->ink->text, (int)(245 * a)) : RGBA(218, 224, 235, (int)(238 * a)))
-                          : with_alpha(ink_over_art(t, t->ink ? t->ink->text : TEXT_MAIN, TEXT_MAIN, art_a), a);
+    u32 label_col = t->ink ? COLOR_ALPHA(t->ink->text, (int)(245 * a)) : RGBA(218, 224, 235, (int)(238 * a));
     x += key_cap(x, y, "L", a) + 2.0f;
     x += key_cap(x, y, "R", a) + 6.0f;
     text_draw(x, y + 4.5f, tab_sz, 0, label_col, ALIGN_LEFT, tab);
     if (tri) {
         x += text_width(tab_sz, 0, tab) + 12.0f;
-        theme_button(t, x + 6.5f, y, 6.5f, BTN_TRIANGLE, on_dark,
+        theme_button(t, x + 6.5f, y, 6.5f, BTN_TRIANGLE, 0,
                      with_alpha(LIGHT, 0.96f * a), with_alpha(DARK, a));
         text_draw(x + 17.0f, y + 4.5f, 0.56f, 0, label_col, ALIGN_LEFT, tri);
         x += 17.0f + text_width(0.56f, 0, tri);
@@ -4926,21 +4984,10 @@ static void draw_hints(Ui *ui)
     }
     if (conf) {
         x += 12.0f;
-        theme_button(t, x + 6.5f, y, 6.5f, ui->confirm_circle ? BTN_CIRCLE : BTN_CROSS, on_dark,
+        theme_button(t, x + 6.5f, y, 6.5f, ui->confirm_circle ? BTN_CIRCLE : BTN_CROSS, 0,
                      with_alpha(LIGHT, 0.96f * a), with_alpha(DARK, a));
         text_draw(x + 17.0f, y + 4.5f, 0.56f, 0, label_col, ALIGN_LEFT, conf);
     }
-}
-
-static float hints_width(void)
-{
-    static float w;
-    static const char *for_lang; /* bredden ändras bara med språket */
-    if (for_lang != L(S_HINT_TAB)) {
-        w = hints_width_for(0.60f);
-        for_lang = L(S_HINT_TAB);
-    }
-    return w;
 }
 
 static void draw_library_tile(Ui *ui, int list_index, float x, float y, float w, float h,
@@ -4964,7 +5011,7 @@ static void draw_library_tile(Ui *ui, int list_index, float x, float y, float w,
     static LibTileCache cache[32];
     LibTileCache *tc = &cache[list_index & 31];
     if (tc->idx != list_index || tc->list != ui->list || tc->count != ui->list->count || fabsf(tc->max_w - max_tw) > 0.5f) {
-        text_ellipsis(tc->label, sizeof(tc->label), ui->list->items[list_index].title, tsz, max_tw);
+        text_ellipsis_bold(tc->label, sizeof(tc->label), ui->list->items[list_index].title, tsz, 1, max_tw);
         tc->idx = list_index;
         tc->list = ui->list;
         tc->count = ui->list->count;
@@ -4989,7 +5036,7 @@ static void draw_library(Ui *ui)
     char sort_txt[64];
     snprintf(sort_txt, sizeof(sort_txt), "%s: %s", L(S_SORT), L(ui->lib_sort ? S_SORT_RECENT : S_SORT_NAME));
     float sw_txt = text_width(0.50f, 0, sort_txt);
-    float sort_w = 10.0f + 9.0f + 6.0f + sw_txt + 10.0f;
+    float sort_w = 8.0f + 11.0f + 5.0f + sw_txt + 10.0f;
     float sort_x = SCREEN_W - LIB_MARGIN - sort_w, sort_y = 35.5f;
     u32 sort_border = t->ink       ? COLOR_ALPHA(t->ink->border, (int)(235 * ui_a))
                     : g_theme == 0 ? RGBA(62, 74, 94, (int)(200 * ui_a))
@@ -5000,14 +5047,15 @@ static void draw_library(Ui *ui)
     u32 sort_fg = t->ink ? COLOR_ALPHA(t->ink->text, (int)(245 * ui_a)) : RGBA(203, 213, 225, (int)(242 * ui_a));
     gfx_round_rect(sort_x, sort_y, sort_w, 20.0f, 10.0f, sort_border);
     gfx_round_rect(sort_x + 1.0f, sort_y + 1.0f, sort_w - 2.0f, 18.0f, 9.0f, sort_fill);
-    gfx_frame(sort_x + 10.0f, sort_y + 5.5f, 9.0f, 9.0f, 1.2f, sort_fg);
-    text_draw(sort_x + 25.0f, sort_y + 13.5f, 0.50f, 0, sort_fg, ALIGN_LEFT, sort_txt);
+    theme_button(t, sort_x + 13.5f, sort_y + 10.0f, 5.5f, BTN_SQUARE, 0,
+                 with_alpha(LIGHT, 0.96f * ui_a), with_alpha(DARK, ui_a));
+    text_draw(sort_x + 24.0f, sort_y + 13.5f, 0.50f, 0, sort_fg, ALIGN_LEFT, sort_txt);
 
     /* Rubrik + antal-kapsel till vänster. */
     char head[96];
     const char *raw_head = ui->cat[TAB_LIBRARY] ? cat_title(ui->cat[TAB_LIBRARY]) : L(S_LIB_ALL);
     float max_head_w = sort_x - LIB_MARGIN - 52.0f;
-    text_ellipsis(head, sizeof(head), raw_head, 0.66f, max_head_w > 60.0f ? max_head_w : 60.0f);
+    text_ellipsis_bold(head, sizeof(head), raw_head, 0.66f, 1, max_head_w > 60.0f ? max_head_w : 60.0f);
     float hw = text_width(0.66f, 1, head);
     u32 head_col = ink_over_art(t, t->ink ? t->ink->text : TEXT_MAIN, TEXT_MAIN, art_a);
     text_draw(LIB_MARGIN, 49.0f, 0.66f, 1, with_alpha(head_col, ui_a), ALIGN_LEFT, head);
@@ -5064,6 +5112,11 @@ static void draw_library(Ui *ui)
                           0.4f + 0.6f * focus_anim, a, a * (1 - launch), art_a);
     }
     gfx_clip_reset();
+    {
+        int total_rows = (v->count + GRID_COLS - 1) / GRID_COLS;
+        ui_draw_scrollbar(SCREEN_W - 8.0f, GRID_Y, GRID_BOTTOM - GRID_Y - 6.0f,
+                          ui->grid_scroll, (float)GRID_ROWS, (float)total_rows, ui_a);
+    }
 
     /* Vald titel med typetikett nere till vänster, synkad med footerns högerkant. */
     int i = ui_selected(ui);
@@ -5157,6 +5210,12 @@ static void draw_music_marquee(float x, float y, float size, int bold, u32 color
         text_draw(x, y, size, bold, color, ALIGN_LEFT, full);
         return;
     }
+    if (g_reduce_motion) {
+        char shown[128];
+        text_ellipsis_bold(shown, sizeof(shown), full, size, bold, max_w);
+        text_draw(x, y, size, bold, color, ALIGN_LEFT, shown);
+        return;
+    }
     static int s_key = -99999;
     static float s_t = 0.0f;
     if (s_key != reset_key) {
@@ -5165,18 +5224,29 @@ static void draw_music_marquee(float x, float y, float size, int bold, u32 color
     }
     s_t += dt;
     float overflow = tw - max_w;
-    float pause = 0.85f, speed = 26.0f, span = overflow / speed;
-    float period = pause + span + pause;
+    float pause = 0.85f, speed = 26.0f, span = overflow / speed, fade_t = 0.22f;
+    float period = fade_t + pause + span + pause + fade_t;
     if (s_t >= period)
         s_t = fmodf(s_t, period);
-    float phase = s_t;
-    float off = phase < pause ? 0.0f : phase < pause + span ? (phase - pause) * speed : overflow;
+    float phase = s_t, mfade = 1.0f, off = 0.0f;
+    if (phase < fade_t) {
+        mfade = phase / fade_t;
+    } else if (phase < fade_t + pause) {
+        off = 0.0f;
+    } else if (phase < fade_t + pause + span) {
+        off = (phase - fade_t - pause) * speed;
+    } else if (phase < fade_t + pause + span + pause) {
+        off = overflow;
+    } else {
+        off = overflow;
+        mfade = 1.0f - (phase - (fade_t + pause + span + pause)) / fade_t;
+    }
 
     float ix0 = fmaxf(x, cx), iy0 = fmaxf(y - 12.0f, cy);
     float ix1 = fminf(x + max_w, cx + cw), iy1 = fminf(y + 5.0f, cy + ch);
     if (ix1 > ix0 && iy1 > iy0) {
         gfx_clip(ix0, iy0, ix1 - ix0, iy1 - iy0);
-        text_draw(x - off, y, size, bold, color, ALIGN_LEFT, full);
+        text_draw(x - off, y, size, bold, with_alpha(color, mfade), ALIGN_LEFT, full);
         gfx_clip(cx, cy, cw, ch);
     }
 }
@@ -5325,7 +5395,7 @@ static void draw_music_header(Ui *ui, int vcount, float a, float slide, float ar
     if (max_hw < 40.0f)
         max_hw = 40.0f;
     char head[64];
-    text_ellipsis(head, sizeof(head), raw_head, 0.58f, max_hw);
+    text_ellipsis_bold(head, sizeof(head), raw_head, 0.58f, 1, max_hw);
     float hw = text_width(0.58f, 1, head);
     u32 head_col = ink_over_art(th, th->ink ? th->ink->text : TEXT_MAIN, TEXT_MAIN, art_a);
     text_draw(MUSIC_LIST_X, hy + 13.0f, 0.58f, 1, with_alpha(head_col, a), ALIGN_LEFT, head);
@@ -5520,6 +5590,11 @@ static void draw_music_grid(Ui *ui, float dt, float a, float slide, float art_a)
                              dt, a, art_a, cx, cy, cw, ch);
     }
     gfx_clip_reset();
+    {
+        int grid_rows = (total + MGRID_COLS - 1) / MGRID_COLS;
+        ui_draw_scrollbar(MUSIC_PANEL_X - 7.0f, MGRID_Y, ch - 8.0f,
+                          gscroll, (float)MGRID_VIS_ROWS, (float)grid_rows, a);
+    }
 }
 
 static void draw_music(Ui *ui)
@@ -5633,6 +5708,13 @@ static void draw_music(Ui *ui)
     }
 
     float left_max = MUSIC_PANEL_X - LIB_MARGIN - 16.0f;
+    int anniv_bg = !g_wallpaper[0] && th->ink && (th->deco == DECO_ANNIV || th->deco == DECO_ANNIV_DARK);
+    if (anniv_bg) {
+        float lx = 8.0f, lw = MUSIC_PANEL_X - 16.0f;
+        float ly = n ? MUSIC_LIST_Y + slide : 86.0f, lh = n ? MUSIC_PANEL_H : 72.0f;
+        gfx_round_rect(lx, ly, lw, lh, 10.0f, COLOR_ALPHA(th->ink->border, (int)(220 * a)));
+        gfx_round_rect(lx + 1.0f, ly + 1.0f, lw - 2.0f, lh - 2.0f, 9.2f, COLOR_ALPHA(th->ink->panel, (int)(222 * a)));
+    }
     u32 list_main = ink_over_art(th, th->ink ? th->ink->text : TEXT_MAIN, TEXT_MAIN, art_a);
     u32 list_dim = ink_over_art(th, th->ink ? th->ink->text_dim : TEXT_DIM, TEXT_DIM, art_a);
     if (!n && music_scanning()) {
@@ -5708,6 +5790,8 @@ static void draw_music(Ui *ui)
                            ui->time, dt, a, art_a, cx, cy, cw, ch);
         }
         gfx_clip_reset();
+        ui_draw_scrollbar(MUSIC_PANEL_X - 7.0f, MTRACK_Y, MTRACK_ROWS * MTRACK_ROW_H - 4.0f,
+                          ui->music_scroll, (float)MTRACK_ROWS, (float)vcount, a);
     }
 
     /* knapptips nere till vänster i fotraden */
@@ -5765,7 +5849,7 @@ static void draw_pictures(Ui *ui)
     int n = s_npics;
 
     /* --- förhandsvisning till höger --- */
-    float px = PANEL_X, pw = SCREEN_W - MARGIN - PANEL_X, py = MLIST_Y + slide, ph = MROWS * MROW_H - 2;
+    float px = PANEL_X, pw = SCREEN_W - LIB_MARGIN - PANEL_X, py = MLIST_Y + slide, ph = MROWS * MROW_H - 2;
     if (th->ink) {
         gfx_round_rect(px, py, pw, ph, 10, COLOR_ALPHA(th->ink->border, (int)(235 * a)));
         gfx_round_rect(px + 1, py + 1, pw - 2, ph - 2, 9.2f, COLOR_ALPHA(th->ink->panel, (int)(242 * a)));
@@ -5809,8 +5893,19 @@ static void draw_pictures(Ui *ui)
     }
 
     /* --- bildlistan till vänster --- */
-    float lw = PANEL_X - 14 - MARGIN;
-    gfx_clip(0, MLIST_Y - 2, PANEL_X - 6, MROWS * MROW_H + 2);
+    {
+        u32 hcol = th->ink ? COLOR_ALPHA(th->ink->text, (int)(245 * a)) : with_alpha(main_fg, a);
+        text_draw(LIB_MARGIN, 46.0f + slide, 0.58f, 1, with_alpha(main_fg, a), ALIGN_LEFT, L(S_TAB_PICTURES));
+        char cnt[16];
+        snprintf(cnt, sizeof(cnt), "%d", n);
+        float hw = text_width(0.58f, 1, L(S_TAB_PICTURES));
+        float cw = fmaxf(18.0f, text_width(0.45f, 1, cnt) + 12.0f);
+        u32 cbg = th->ink ? COLOR_ALPHA(th->ink->panel, (int)(240 * a)) : COLOR_ALPHA(th->card, (int)(235 * a));
+        gfx_round_rect(LIB_MARGIN + hw + 6.0f, 34.5f + slide, cw, 15.0f, 7.5f, cbg);
+        text_draw(LIB_MARGIN + hw + 6.0f + cw * 0.5f, 45.0f + slide, 0.45f, 1, hcol, ALIGN_CENTER, cnt);
+    }
+    float lw = PANEL_X - 14.0f - LIB_MARGIN;
+    gfx_clip(0, MLIST_Y - 2, PANEL_X - 8, MROWS * MROW_H + 2);
     int first = (int)floorf(ui->pic_scroll), last = first + MROWS;
     for (int i = first; i <= last && i < n; i++) {
         if (i < 0)
@@ -5818,7 +5913,7 @@ static void draw_pictures(Ui *ui)
         float y = MLIST_Y + (i - ui->pic_scroll) * MROW_H + slide;
         int selected = i == ui->pic_sel;
         if (selected)
-            theme_sel_box(th, MARGIN - 6, y, lw + 12, MROW_H - 2, 7, with_alpha(LIGHT, 0.93f * a));
+            theme_sel_box(th, LIB_MARGIN - 4, y, lw + 8, MROW_H - 2, 7, with_alpha(LIGHT, 0.93f * a));
         u32 main = selected ? with_alpha(THEME_INK(th, sel_ink, DARK), a) : with_alpha(main_fg, a);
         u32 dim = selected ? (th->ink ? with_alpha(th->ink->text_dim, a) : RGBA(70, 72, 80, (int)(255 * a)))
                            : with_alpha(dim_fg, a);
@@ -5826,31 +5921,46 @@ static void draw_pictures(Ui *ui)
         /* liten bildikon till vänster */
         int is_wall = g_wallpaper[0] && !strcmp(g_wallpaper, s_pics[i].path);
         u32 ic = is_wall ? (th->ink ? with_alpha(th->ink->sym[THEME_SYM_CROSS], a) : with_alpha(th->accent, a)) : dim;
-        gfx_round_rect(MARGIN + 1, y + 7, 13, 10, 2, ic);
+        gfx_round_rect(LIB_MARGIN + 2, y + 6.5f, 13, 10, 2, ic);
         u32 dot_col = selected ? with_alpha(THEME_INK(th, panel_hi, LIGHT), a)
                                : (th->ink ? with_alpha(th->ink->text_inverse, a) : RGBA(24, 25, 30, (int)(255 * a)));
-        gfx_circle(MARGIN + 5, y + 10.5f, 1.3f, dot_col);
+        gfx_circle(LIB_MARGIN + 6, y + 10.0f, 1.3f, dot_col);
 
         char title[100], sub[72];
-        text_ellipsis(title, sizeof(title), s_pics[i].title, 0.6f, lw - 30);
-        text_ellipsis(sub, sizeof(sub), s_pics[i].sub, 0.46f, lw - 30);
-        text_draw(MARGIN + 20, y + 11.5f, 0.6f, 0, main, ALIGN_LEFT, title);
-        text_draw(MARGIN + 20, y + 22, 0.46f, 0, dim, ALIGN_LEFT, sub);
+        text_ellipsis(title, sizeof(title), s_pics[i].title, 0.58f, lw - 28);
+        text_ellipsis(sub, sizeof(sub), s_pics[i].sub, 0.44f, lw - 28);
+        text_draw(LIB_MARGIN + 20, y + 10.5f, 0.58f, 0, main, ALIGN_LEFT, title);
+        text_draw(LIB_MARGIN + 20, y + 20.5f, 0.44f, 0, dim, ALIGN_LEFT, sub);
     }
     gfx_clip_reset();
+    ui_draw_scrollbar(PANEL_X - 7.0f, MLIST_Y, MROWS * MROW_H - 4.0f, ui->pic_scroll, (float)MROWS, (float)n, a);
 
-    /* knapptips nere till vänster: ✕ Öppna  □ Som bakgrundsbild */
-    float x = MARGIN, y = 246;
-    const char *open = L(S_F_OPEN), *wall = L(S_SET_WALLPAPER);
-    theme_button(th, x + 6.5f, y, 6.5f, ui->confirm_circle ? BTN_CIRCLE : BTN_CROSS, art_a > 0.3f,
-                 with_alpha(LIGHT, 0.9f * a), with_alpha(DARK, a));
-    x += 17;
-    text_draw(x, y + 4.5f, 0.56f, 0, with_alpha(main_fg, a), ALIGN_LEFT, open);
-    x += text_width(0.56f, 0, open) + 12;
-    theme_button(th, x + 6.5f, y, 6.5f, BTN_SQUARE, art_a > 0.3f, with_alpha(LIGHT, 0.9f * a), with_alpha(DARK, a));
-    x += 17;
-    float wsize = text_fit(0.56f, 0.4f, 0, SCREEN_W - MARGIN - hints_width() - 22 - x, wall);
-    text_draw(x, y + 4.5f, wsize, 0, with_alpha(main_fg, a), ALIGN_LEFT, wall);
+    /* knapptips nere till vänster i fotlist: ✕ Öppna  □ Som bakgrundsbild  ○ Tillbaka */
+    float x = LIB_MARGIN, y = 257.0f;
+    u32 foot_col = th->ink ? COLOR_ALPHA(th->ink->text, (int)(245 * a)) : RGBA(218, 224, 235, (int)(238 * a));
+    const char *open = L(S_F_OPEN), *wall = L(S_SET_WALLPAPER), *back = L(S_BACK);
+    float max_x = SCREEN_W - LIB_MARGIN - hints_total_width(ui) - 10.0f;
+    float back_w = 17.0f + text_width(0.54f, 0, back);
+    theme_button(th, x + 6.5f, y, 6.5f, ui->confirm_circle ? BTN_CIRCLE : BTN_CROSS, 0,
+                 with_alpha(LIGHT, 0.96f * a), with_alpha(DARK, a));
+    x += 17.0f;
+    text_draw(x, y + 4.5f, 0.54f, 0, foot_col, ALIGN_LEFT, open);
+    x += text_width(0.54f, 0, open) + 10.0f;
+    theme_button(th, x + 6.5f, y, 6.5f, BTN_SQUARE, 0, with_alpha(LIGHT, 0.96f * a), with_alpha(DARK, a));
+    x += 17.0f;
+    float wall_avail = max_x - back_w - 10.0f - x;
+    if (wall_avail > 36.0f) {
+        float wsize = text_fit(0.54f, 0.40f, 0, wall_avail, wall);
+        char wtxt[48];
+        text_ellipsis(wtxt, sizeof(wtxt), wall, wsize, wall_avail);
+        text_draw(x, y + 4.5f, wsize, 0, foot_col, ALIGN_LEFT, wtxt);
+        x += text_width(wsize, 0, wtxt) + 10.0f;
+    }
+    if (x + back_w <= max_x + 4.0f) {
+        theme_button(th, x + 6.5f, y, 6.5f, ui->confirm_circle ? BTN_CROSS : BTN_CIRCLE, 0,
+                     with_alpha(LIGHT, 0.96f * a), with_alpha(DARK, a));
+        text_draw(x + 17.0f, y + 4.5f, 0.54f, 0, foot_col, ALIGN_LEFT, back);
+    }
 }
 
 static void draw_pic_fullscreen(Ui *ui)
@@ -5863,20 +5973,24 @@ static void draw_pic_fullscreen(Ui *ui)
         float w = tx->w * s, h = tx->h * s;
         gfx_tex(tx, (SCREEN_W - w) / 2, (SCREEN_H - h) / 2, w, h, RGBA(255, 255, 255, 255));
     }
+    float ha = g_reduce_motion ? (ui->fs_hud > 0.0f ? 1.0f : 0.0f) : clampf(ui->fs_hud / 0.4f, 0.0f, 1.0f);
+    if (ha <= 0.01f)
+        return;
     /* liten knapprad längst ner: ○ Tillbaka  □ Som bakgrundsbild  ◀ ▶ */
     const char *back = L(S_BACK), *wall = L(S_SET_WALLPAPER);
     char cnt[32];
     snprintf(cnt, sizeof(cnt), "%d / %d", ui->pic_sel + 1, s_npics);
     float w = 17 + text_width(0.52f, 0, back) + 14 + 17 + text_width(0.52f, 0, wall) + 14 + text_width(0.52f, 0, cnt);
     float x = MARGIN, y = 248;
-    gfx_round_rect(x - 8, y - 10, w + 16, 20, 10, RGBA(0, 0, 0, 165));
-    u32 fg = THEME_INK(th, text_inverse, TEXT_MAIN);
-    u32 dim = th->ink ? th->ink->inv_dim : TEXT_DIM;
-    theme_button(th, x + 6, y, 6, ui->confirm_circle ? BTN_CROSS : BTN_CIRCLE, 1, LIGHT, DARK);
+    gfx_round_rect(x - 8, y - 10, w + 16, 20, 10, RGBA(0, 0, 0, (int)(165 * ha)));
+    u32 fg = with_alpha(THEME_INK(th, text_inverse, TEXT_MAIN), ha);
+    u32 dim = with_alpha(th->ink ? th->ink->inv_dim : TEXT_DIM, ha);
+    theme_button(th, x + 6, y, 6, ui->confirm_circle ? BTN_CROSS : BTN_CIRCLE, 1,
+                 with_alpha(LIGHT, ha), with_alpha(DARK, ha));
     x += 16;
     text_draw(x, y + 4, 0.52f, 0, fg, ALIGN_LEFT, back);
     x += text_width(0.52f, 0, back) + 14;
-    theme_button(th, x + 6, y, 6, BTN_SQUARE, 1, LIGHT, DARK);
+    theme_button(th, x + 6, y, 6, BTN_SQUARE, 1, with_alpha(LIGHT, ha), with_alpha(DARK, ha));
     x += 16;
     text_draw(x, y + 4, 0.52f, 0, fg, ALIGN_LEFT, wall);
     x += text_width(0.52f, 0, wall) + 14;
@@ -5949,8 +6063,19 @@ static void draw_videos(Ui *ui)
     }
 
     /* --- videolistan till vänster --- */
-    float lw = PANEL_X - 14 - MARGIN;
-    gfx_clip(0, MLIST_Y - 2, PANEL_X - 6, MROWS * MROW_H + 2);
+    {
+        u32 hcol = th->ink ? COLOR_ALPHA(th->ink->text, (int)(245 * a)) : with_alpha(main_fg, a);
+        text_draw(LIB_MARGIN, 46.0f + slide, 0.58f, 1, with_alpha(main_fg, a), ALIGN_LEFT, L(S_TAB_VIDEO));
+        char cnt[16];
+        snprintf(cnt, sizeof(cnt), "%d", n);
+        float hw = text_width(0.58f, 1, L(S_TAB_VIDEO));
+        float cw = fmaxf(18.0f, text_width(0.45f, 1, cnt) + 12.0f);
+        u32 cbg = th->ink ? COLOR_ALPHA(th->ink->panel, (int)(240 * a)) : COLOR_ALPHA(th->card, (int)(235 * a));
+        gfx_round_rect(LIB_MARGIN + hw + 6.0f, 34.5f + slide, cw, 15.0f, 7.5f, cbg);
+        text_draw(LIB_MARGIN + hw + 6.0f + cw * 0.5f, 45.0f + slide, 0.45f, 1, hcol, ALIGN_CENTER, cnt);
+    }
+    float lw = PANEL_X - 14.0f - LIB_MARGIN;
+    gfx_clip(0, MLIST_Y - 2, PANEL_X - 8, MROWS * MROW_H + 2);
     int first = (int)floorf(ui->vid_scroll), last = first + MROWS;
     for (int i = first; i <= last && i < n; i++) {
         if (i < 0)
@@ -5958,36 +6083,38 @@ static void draw_videos(Ui *ui)
         float y = MLIST_Y + (i - ui->vid_scroll) * MROW_H + slide;
         int selected = i == ui->vid_sel;
         if (selected)
-            theme_sel_box(th, MARGIN - 6, y, lw + 12, MROW_H - 2, 7, with_alpha(LIGHT, 0.93f * a));
+            theme_sel_box(th, LIB_MARGIN - 4, y, lw + 8, MROW_H - 2, 7, with_alpha(LIGHT, 0.93f * a));
         u32 main = selected ? with_alpha(THEME_INK(th, sel_ink, DARK), a) : with_alpha(main_fg, a);
         u32 dim = selected ? (th->ink ? with_alpha(th->ink->text_dim, a) : RGBA(70, 72, 80, (int)(255 * a)))
                            : with_alpha(dim_fg, a);
 
-        gfx_round_rect(MARGIN + 1, y + 7, 13, 10, 2, dim);
+        gfx_round_rect(LIB_MARGIN + 2, y + 6.5f, 13, 10, 2, dim);
         u32 tri_col = selected ? with_alpha(THEME_INK(th, panel_hi, LIGHT), a)
                                : (th->ink ? with_alpha(th->ink->text_inverse, a) : RGBA(24, 25, 30, (int)(255 * a)));
-        draw_play_glyph(MARGIN + 7.8f, y + 12.0f, 3.6f, 0, tri_col);
+        draw_play_glyph(LIB_MARGIN + 8.8f, y + 11.5f, 3.6f, 0, tri_col);
 
         char title[100], sub[72];
-        text_ellipsis(title, sizeof(title), s_vids[i].title, 0.6f, lw - 30);
-        text_ellipsis(sub, sizeof(sub), s_vids[i].sub, 0.46f, lw - 30);
-        text_draw(MARGIN + 20, y + 11.5f, 0.6f, 0, main, ALIGN_LEFT, title);
-        text_draw(MARGIN + 20, y + 22, 0.46f, 0, dim, ALIGN_LEFT, sub);
+        text_ellipsis(title, sizeof(title), s_vids[i].title, 0.58f, lw - 28);
+        text_ellipsis(sub, sizeof(sub), s_vids[i].sub, 0.44f, lw - 28);
+        text_draw(LIB_MARGIN + 20, y + 10.5f, 0.58f, 0, main, ALIGN_LEFT, title);
+        text_draw(LIB_MARGIN + 20, y + 20.5f, 0.44f, 0, dim, ALIGN_LEFT, sub);
     }
     gfx_clip_reset();
+    ui_draw_scrollbar(PANEL_X - 7.0f, MLIST_Y, MROWS * MROW_H - 4.0f, ui->vid_scroll, (float)MROWS, (float)n, a);
 
-    /* knapptips nere till vänster: ✕ Öppna  ○ Tillbaka */
-    float x = MARGIN, y = 246;
+    /* knapptips nere till vänster i fotlist: ✕ Öppna  ○ Tillbaka */
+    float x = LIB_MARGIN, y = 257.0f;
+    u32 foot_col = th->ink ? COLOR_ALPHA(th->ink->text, (int)(245 * a)) : RGBA(218, 224, 235, (int)(238 * a));
     const char *open = L(S_F_OPEN), *back = L(S_BACK);
-    theme_button(th, x + 6.5f, y, 6.5f, ui->confirm_circle ? BTN_CIRCLE : BTN_CROSS, art_a > 0.3f,
-                 with_alpha(LIGHT, 0.9f * a), with_alpha(DARK, a));
-    x += 17;
-    text_draw(x, y + 4.5f, 0.56f, 0, with_alpha(main_fg, a), ALIGN_LEFT, open);
-    x += text_width(0.56f, 0, open) + 12;
-    theme_button(th, x + 6.5f, y, 6.5f, ui->confirm_circle ? BTN_CROSS : BTN_CIRCLE, art_a > 0.3f,
-                 with_alpha(LIGHT, 0.9f * a), with_alpha(DARK, a));
-    x += 17;
-    text_draw(x, y + 4.5f, 0.56f, 0, with_alpha(main_fg, a), ALIGN_LEFT, back);
+    theme_button(th, x + 6.5f, y, 6.5f, ui->confirm_circle ? BTN_CIRCLE : BTN_CROSS, 0,
+                 with_alpha(LIGHT, 0.96f * a), with_alpha(DARK, a));
+    x += 17.0f;
+    text_draw(x, y + 4.5f, 0.56f, 0, foot_col, ALIGN_LEFT, open);
+    x += text_width(0.56f, 0, open) + 12.0f;
+    theme_button(th, x + 6.5f, y, 6.5f, ui->confirm_circle ? BTN_CROSS : BTN_CIRCLE, 0,
+                 with_alpha(LIGHT, 0.96f * a), with_alpha(DARK, a));
+    x += 17.0f;
+    text_draw(x, y + 4.5f, 0.56f, 0, foot_col, ALIGN_LEFT, back);
 }
 
 static void draw_vid_fullscreen(Ui *ui)
@@ -6002,17 +6129,21 @@ static void draw_vid_fullscreen(Ui *ui)
         float w = vt->w * s, h = vt->h * s;
         gfx_tex(vt, (SCREEN_W - w) / 2, (SCREEN_H - h) / 2, w, h, RGBA(255, 255, 255, 255));
     }
+    float ha = g_reduce_motion ? (ui->fs_hud > 0.0f ? 1.0f : 0.0f) : clampf(ui->fs_hud / 0.4f, 0.0f, 1.0f);
+    if (ha <= 0.01f)
+        return;
     const char *back = L(S_BACK);
     char cnt[32];
     snprintf(cnt, sizeof(cnt), "%d / %d", ui->vid_sel + 1, s_nvids);
     float w = 17 + text_width(0.52f, 0, back) + 14 + text_width(0.52f, 0, cnt);
     float x = MARGIN, y = 248;
-    gfx_round_rect(x - 8, y - 10, w + 16, 20, 10, RGBA(0, 0, 0, 165));
-    theme_button(th, x + 6, y, 6, ui->confirm_circle ? BTN_CROSS : BTN_CIRCLE, 1, LIGHT, DARK);
+    gfx_round_rect(x - 8, y - 10, w + 16, 20, 10, RGBA(0, 0, 0, (int)(165 * ha)));
+    theme_button(th, x + 6, y, 6, ui->confirm_circle ? BTN_CROSS : BTN_CIRCLE, 1,
+                 with_alpha(LIGHT, ha), with_alpha(DARK, ha));
     x += 16;
-    text_draw(x, y + 4, 0.52f, 0, THEME_INK(th, text_inverse, TEXT_MAIN), ALIGN_LEFT, back);
+    text_draw(x, y + 4, 0.52f, 0, with_alpha(THEME_INK(th, text_inverse, TEXT_MAIN), ha), ALIGN_LEFT, back);
     x += text_width(0.52f, 0, back) + 14;
-    text_draw(x, y + 4, 0.52f, 0, th->ink ? th->ink->panel_alt : TEXT_DIM, ALIGN_LEFT, cnt);
+    text_draw(x, y + 4, 0.52f, 0, with_alpha(th->ink ? th->ink->inv_dim : TEXT_DIM, ha), ALIGN_LEFT, cnt);
 }
 
 /* ✕ Välj  ○ Tillbaka – längst ner i panelerna */
@@ -6020,7 +6151,7 @@ static void draw_select_back(Ui *ui, float x, float y, int on_dark, float a)
 {
     const Theme *th = theme_cur();
     u32 fg = on_dark ? THEME_INK(th, text_inverse, TEXT_MAIN)
-                     : ink_over_art(th, th->ink ? th->ink->text : TEXT_MAIN, TEXT_MAIN, ui_art_alpha(ui));
+                     : (th->ink ? COLOR_ALPHA(th->ink->text, (int)(245 * a)) : RGBA(218, 224, 235, (int)(238 * a)));
     theme_button(th, x + 6.5f, y, 6.5f, ui->confirm_circle ? BTN_CIRCLE : BTN_CROSS, on_dark,
                  with_alpha(LIGHT, 0.9f * a), with_alpha(DARK, a));
     x += 17;
@@ -6054,17 +6185,25 @@ static void draw_search(Ui *ui)
     }
     draw_search_icon(sx + 14, sy + 12, with_alpha(THEME_INK(th, text, TEXT_MAIN), a));
 
-    if (ui->search_query[0]) {
-        text_draw(sx + 28, sy + 16.5f, 0.62f, 0, with_alpha(THEME_INK(th, text, TEXT_MAIN), a), ALIGN_LEFT, ui->search_query);
-        float qw = text_width(0.62f, 0, ui->search_query);
-        if (ui->search_focus == 0 && ((int)(ui->time * 2.5f) & 1) == 0)
-            gfx_rect(sx + 30 + qw, sy + 6, 1.5f, 12, with_alpha(THEME_INK(th, fg_hi, LIGHT), a));
-    } else {
-        text_draw(sx + 28, sy + 16.5f, 0.6f, 0, with_alpha(THEME_INK(th, text_muted, TEXT_DIM), a), ALIGN_LEFT, L(S_SEARCH));
-    }
     char cnt[24];
     snprintf(cnt, sizeof(cnt), "%d", n);
+    float cnt_w = text_width(0.54f, 0, cnt);
     text_draw(sx + sw - 12, sy + 16.5f, 0.54f, 0, with_alpha(THEME_INK(th, text_dim, TEXT_DIM), a), ALIGN_RIGHT, cnt);
+
+    float qx0 = sx + 28, qmax = (sx + sw - 18 - cnt_w) - qx0;
+    if (qmax < 40)
+        qmax = 40;
+    gfx_clip(qx0, sy + 2, qmax, sh - 4);
+    if (ui->search_query[0]) {
+        float qw = text_width(0.62f, 0, ui->search_query);
+        float qoff = qw > qmax - 4 ? qw - (qmax - 4) : 0.0f;
+        text_draw(qx0 - qoff, sy + 16.5f, 0.62f, 0, with_alpha(THEME_INK(th, text, TEXT_MAIN), a), ALIGN_LEFT, ui->search_query);
+        if (ui->search_focus == 0 && ((int)(ui->time * 2.5f) & 1) == 0)
+            gfx_rect(qx0 - qoff + 2 + qw, sy + 6, 1.5f, 12, with_alpha(THEME_INK(th, fg_hi, LIGHT), a));
+    } else {
+        text_draw(qx0, sy + 16.5f, 0.6f, 0, with_alpha(THEME_INK(th, text_muted, TEXT_DIM), a), ALIGN_LEFT, L(S_SEARCH));
+    }
+    gfx_clip_reset();
 
     /* tangentbordet till vänster: 7 tangenter per rad */
     float kw = 22, kh = 20, kgap = 3, ky0 = sy + 34;
@@ -6140,62 +6279,111 @@ static void draw_search(Ui *ui)
             text_draw(rx + rw - 10, y + 18.0f, 0.48f, 1, dim, ALIGN_RIGHT, type_name(e->type));
         }
         gfx_clip_reset();
+        ui_draw_scrollbar(sx + sw + 4.0f, ry0, SEARCH_ROWS * rh - 3.0f,
+                          ui->search_scroll, (float)SEARCH_ROWS, (float)n, a);
     }
 
-    draw_select_back(ui, MARGIN, 246, !th->ink || art_a > 0.3f, a);
+    {
+        float x = LIB_MARGIN, y = 257.0f;
+        u32 foot_col = th->ink ? COLOR_ALPHA(th->ink->text, (int)(245 * a)) : RGBA(218, 224, 235, (int)(238 * a));
+        const char *ok_lbl = ui->search_focus ? L(S_LAUNCH) : L(S_SELECT);
+        theme_button(th, x + 6.5f, y, 6.5f, ui->confirm_circle ? BTN_CIRCLE : BTN_CROSS, 0,
+                     with_alpha(LIGHT, 0.96f * a), with_alpha(DARK, a));
+        x += 17.0f;
+        text_draw(x, y + 4.5f, 0.54f, 0, foot_col, ALIGN_LEFT, ok_lbl);
+        x += text_width(0.54f, 0, ok_lbl) + 10.0f;
+        if (ui->search_query[0]) {
+            const char *del_lbl = L(S_F_DELETE);
+            theme_button(th, x + 6.5f, y, 6.5f, BTN_SQUARE, 0,
+                         with_alpha(LIGHT, 0.96f * a), with_alpha(DARK, a));
+            x += 17.0f;
+            text_draw(x, y + 4.5f, 0.54f, 0, foot_col, ALIGN_LEFT, del_lbl);
+            x += text_width(0.54f, 0, del_lbl) + 10.0f;
+        }
+        theme_button(th, x + 6.5f, y, 6.5f, ui->confirm_circle ? BTN_CROSS : BTN_CIRCLE, 0,
+                     with_alpha(LIGHT, 0.96f * a), with_alpha(DARK, a));
+        text_draw(x + 17.0f, y + 4.5f, 0.54f, 0, foot_col, ALIGN_LEFT, L(S_BACK));
+    }
+}
+
+void ui_draw_toast_pill(const char *msg, float a)
+{
+    if (!msg || !msg[0] || a <= 0.01f)
+        return;
+    const Theme *th = theme_cur();
+    float max_w = SCREEN_W - 32.0f;
+    float sz = text_fit(0.60f, 0.44f, 0, max_w - 32.0f, msg);
+    char shown[96];
+    text_ellipsis(shown, sizeof(shown), msg, sz, max_w - 32.0f);
+    float w = text_width(sz, 0, shown) + 32.0f;
+    if (w > max_w)
+        w = max_w;
+    float x = (SCREEN_W - w) * 0.5f, y = 204.0f;
+    gfx_glow(x, y, w, 26.0f, 10.0f, RGBA(0, 0, 0, (int)(150 * a)));
+    gfx_round_rect(x, y, w, 26.0f, 7.0f,
+                   COLOR_ALPHA(THEME_INK(th, graphite, RGBA(40, 41, 47, 255)), (int)(245 * a)));
+    text_draw(SCREEN_W * 0.5f, y + 17.5f, sz, 0,
+              COLOR_ALPHA(THEME_INK(th, text_inverse, RGBA(240, 240, 245, 255)), (int)(255 * a)),
+              ALIGN_CENTER, shown);
 }
 
 static void draw_toast(Ui *ui)
 {
     if (ui->toast_time <= 0)
         return;
-    const Theme *th = theme_cur();
     float a = clampf(ui->toast_time / 0.4f, 0, 1) * clampf((2.8f - ui->toast_time) / 0.2f, 0, 1);
-    float w = text_width(0.62f, 0, ui->toast) + 32;
-    float x = (SCREEN_W - w) / 2, y = 132;
-    gfx_glow(x, y, w, 28, 10, RGBA(0, 0, 0, (int)(150 * a)));
-    gfx_round_rect(x, y, w, 28, 7,
-                   COLOR_ALPHA(THEME_INK(th, graphite, RGBA(40, 41, 47, 255)), (int)(245 * a)));
-    text_draw(SCREEN_W / 2, y + 18.5f, 0.62f, 0,
-              COLOR_ALPHA(THEME_INK(th, text_inverse, RGBA(240, 240, 245, 255)), (int)(255 * a)),
-              ALIGN_CENTER, ui->toast);
+    ui_draw_toast_pill(ui->toast, a);
 }
 
-/* Kategoriväljaren: kategorimappens bg.png över hela skärmen, listan till vänster */
+/* Kategoriväljaren: kategorimappens bg.png över hela skärmen, listan i vänster sidopanel */
+static void cc_colors(u32 *top, u32 *bottom);
+
 static void draw_categories(Ui *ui)
 {
     const Theme *th = theme_cur();
     float a = smooth(ui->cat_anim);
-    if (a <= 0)
+    if (a <= 0.01f)
         return;
-    gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(8, 8, 12, (int)(200 * a)));
+    gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(8, 8, 12, (int)(205 * a)));
     if (ui->cat_bg && ui->cat_bg_for == ui->cat_sel)
         gfx_tex(ui->cat_bg, 0, 0, SCREEN_W, SCREEN_H, RGBA(205, 205, 210, (int)(255 * a * smooth(ui->cat_bg_fade))));
-    gfx_gradient_h(0, 0, 300, SCREEN_H, RGBA(0, 0, 0, (int)(170 * a)), RGBA(0, 0, 0, 0));
+    gfx_gradient_h(0, 0, 320, SCREEN_H, RGBA(0, 0, 0, (int)(185 * a)), RGBA(0, 0, 0, 0));
 
-    float slide = (1 - a) * -16;
+    u32 top, bottom;
+    cc_colors(&top, &bottom);
+    const float sw = 266.0f;
+    float sx = -sw * (1.0f - a);
+    gfx_glow(sx, 0, sw, SCREEN_H, 14, RGBA(0, 0, 0, (int)(155 * a)));
+    gfx_gradient_v(sx, 0, sw, SCREEN_H, with_alpha(top, 0.97f * a), with_alpha(bottom, 0.97f * a));
+    u32 border_col = th->ink ? COLOR_ALPHA(th->ink->border, (int)(150 * a)) : RGBA(255, 255, 255, (int)(32 * a));
+    gfx_rect(sx + sw - 1.0f, 0, 1.0f, SCREEN_H, border_col);
+
     u32 inv = THEME_INK(th, text_inverse, TEXT_MAIN);
     u32 inv_dim = th->ink ? th->ink->inv_dim : TEXT_DIM;
-    text_draw(MARGIN + slide, 34, 0.95f, 0, with_alpha(inv, a), ALIGN_LEFT, L(S_CATEGORIES));
-    float lw = 236;
-    gfx_clip(0, 50, SCREEN_W, CAT_ROWS * CAT_ROW_H + 6);
+    text_draw(sx + 18.0f, 30.0f, 0.88f, 0, with_alpha(inv, a), ALIGN_LEFT, L(S_CATEGORIES));
+    gfx_rect(sx + 12.0f, 40.0f, sw - 24.0f, 1.0f, border_col);
+
+    float lw = sw - 24.0f;
+    gfx_clip(0, 46, sx + sw, CAT_ROWS * CAT_ROW_H + 6);
     for (int r = 0; r < CAT_ROWS && ui->cat_scroll + r < s_npick; r++) {
         int i = (int)ui->cat_scroll + r, c = s_pick[i];
-        float y = 54 + r * CAT_ROW_H;
+        float y = 50 + r * CAT_ROW_H;
         int selected = i == ui->cat_sel;
         if (selected)
-            theme_sel_box(th, MARGIN - 6 + slide, y, lw, CAT_ROW_H - 3, 7, with_alpha(LIGHT, 0.95f * a));
+            theme_sel_box(th, sx + 12.0f, y, lw, CAT_ROW_H - 3, 7, with_alpha(LIGHT, 0.95f * a));
         u32 main = with_alpha(selected ? THEME_INK(th, sel_ink, DARK) : inv, a);
         char name[48], num[12];
-        text_ellipsis(name, sizeof(name), cat_title(c), 0.62f, lw - 60);
+        text_ellipsis(name, sizeof(name), cat_title(c), 0.62f, lw - 56);
         snprintf(num, sizeof(num), "%d", s_cat_n[ui->tab][c]);
-        text_draw(MARGIN + 4 + slide, y + 16.5f, 0.62f, 0, main, ALIGN_LEFT, name);
+        text_draw(sx + 22.0f, y + 16.5f, 0.62f, 0, main, ALIGN_LEFT, name);
         u32 cnt_col = selected ? (th->ink ? with_alpha(th->ink->text_dim, a) : RGBA(70, 72, 80, (int)(255 * a)))
                                : with_alpha(inv_dim, a);
-        text_draw(MARGIN - 16 + lw + slide, y + 16.5f, 0.52f, 0, cnt_col, ALIGN_RIGHT, num);
+        text_draw(sx + sw - 22.0f, y + 16.5f, 0.52f, 0, cnt_col, ALIGN_RIGHT, num);
     }
     gfx_clip_reset();
-    draw_select_back(ui, MARGIN, 246, 1, a);
+    ui_draw_scrollbar(sx + sw - 7.0f, 50.0f, CAT_ROWS * CAT_ROW_H - 4.0f,
+                      ui->cat_scroll, (float)CAT_ROWS, (float)s_npick, a);
+    draw_select_back(ui, sx + 18.0f, 250.0f, 1, a);
 }
 
 /* Control Center: ikonerna ritas med enkla former i färgen c, med "hål" i bakgrundsfärgen bg */
@@ -6309,9 +6497,19 @@ static void draw_cc_music(Ui *ui, float x, float y, float a, u32 bg)
     draw_play_glyph(x + w - 18, y + h / 2, 6, music_state() == MUSIC_PLAYING, with_alpha(inv, a));
 }
 
+static void draw_cc_sidebar_icon(int item, float cx, float cy, u32 c, u32 bg)
+{
+    if (item == CC_USB || item == CC_SETTINGS) {
+        Texture *tex = mask_tex_get(item == CC_USB ? UI_ICON_CC_USB : UI_ICON_CC_GEAR);
+        if (tex)
+            gfx_tex(tex, cx - 7.5f, cy - 7.5f, 15.0f, 15.0f, c);
+        return;
+    }
+    draw_cc_glyph(item, cx, cy, c, bg);
+}
+
 /* [medhatk] Control Center: Left sidebar overlay (Steam Deck Quick Access style).
- * Slides in from the left side of the screen over the current view.
- * Displays all options vertically as text only with smooth selection animation. */
+ * Slides in from the left side of the screen over the current view. */
 static void draw_cc(Ui *ui)
 {
     const Theme *th = theme_cur();
@@ -6323,10 +6521,10 @@ static void draw_cc(Ui *ui)
     cc_colors(&top, &bottom);
 
     /* Dim overlay across the underlying screen */
-    gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(0, 0, 0, (int)(125 * e)));
+    gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(0, 0, 0, (int)(165 * e)));
 
     /* Sidebar dimensions & slide-in from left */
-    const float sw = 168.0f;
+    const float sw = 174.0f;
     float sx = -sw * (1.0f - e);
 
     /* Shadow / glow to the right of the sidebar */
@@ -6339,36 +6537,58 @@ static void draw_cc(Ui *ui)
     u32 border_col = th->ink ? COLOR_ALPHA(th->ink->border, (int)(140 * e)) : RGBA(255, 255, 255, (int)(32 * e));
     gfx_rect(sx + sw - 1.0f, 0, 1.0f, SCREEN_H, border_col);
 
-    /* Vertical option list */
-    const float row_h = 24.0f;
-    const float list_y = (SCREEN_H - CC_COUNT * row_h) * 0.5f; /* 16.0f */
-    const float iw = sw - 16.0f; /* 152.0f */
-    const float ih = 22.0f;
-    float ix = sx + 8.0f;
+    /* Vertical option list with subtle group dividers */
+    const float row_h = 22.0f;
+    const float div_gap = 4.0f;
+    const float list_y = 8.0f;
+    const float iw = sw - 14.0f;
+    const float ih = 20.0f;
+    float ix = sx + 7.0f;
+    float row_y[CC_COUNT];
+    float cur_y = list_y;
+    for (int k = 0; k < CC_COUNT; k++) {
+        row_y[k] = cur_y;
+        cur_y += row_h;
+        if (k == CC_SCREENSHOT || k == CC_STANDBY || k == CC_SETTINGS)
+            cur_y += div_gap;
+    }
 
-    /* Animated selection pill */
-    float hy = list_y + ui->cc_pos * row_h + (row_h - ih) * 0.5f;
+    int p0 = (int)clampf(floorf(ui->cc_pos), 0, CC_COUNT - 1);
+    int p1 = (int)clampf(p0 + 1, 0, CC_COUNT - 1);
+    float pf = clampf(ui->cc_pos - p0, 0.0f, 1.0f);
+    float hy = lerpf(row_y[p0], row_y[p1], pf) + (row_h - ih) * 0.5f;
     gfx_glow(ix, hy + 1.0f, iw, ih, 6, RGBA(0, 0, 0, (int)(80 * e)));
     u32 sel_bg = THEME_INK(th, sel_fill, LIGHT);
     theme_sel_box(th, ix, hy, iw, ih, 7.0f, with_alpha(sel_bg, e));
 
-    /* Option text labels */
     u32 sel_fg = THEME_INK(th, sel_ink, DARK);
     u32 idle_fg = THEME_INK(th, text_inverse, LIGHT);
+    u32 div_col = th->ink ? COLOR_ALPHA(th->ink->border, (int)(110 * e)) : RGBA(255, 255, 255, (int)(26 * e));
 
     for (int k = 0; k < CC_COUNT; k++) {
-        float ry = list_y + k * row_h;
-        const char *label = (k == ui->cc_sel && ui->cc_confirm) ? L(S_CONFIRM) : cc_label(k);
+        float ry = row_y[k];
+        int is_conf = (k == ui->cc_sel && ui->cc_confirm);
+        const char *label = is_conf ? L(S_CONFIRM) : cc_label(k);
         float f = clampf(1.0f - fabsf(k - ui->cc_pos), 0.0f, 1.0f);
-        u32 tc = with_alpha(mix(idle_fg, sel_fg, f), (0.72f + 0.28f * f) * e);
+        u32 base_tc = mix(idle_fg, sel_fg, f);
+        if (is_conf)
+            base_tc = THEME_INK(th, err, RGBA(205, 48, 40, 255));
+        u32 tc = with_alpha(base_tc, (0.76f + 0.24f * f) * e);
+        u32 ic_bg = mix(top, sel_bg, f);
+        draw_cc_sidebar_icon(k, ix + 15.0f, ry + row_h * 0.5f, tc, with_alpha(ic_bg, e));
         int bold = (k == ui->cc_sel);
-        float max_w = iw - 22.0f;
-        float sz = text_fit(0.58f, 0.44f, bold, max_w, label);
-        text_draw(ix + 11.0f, ry + 16.0f, sz, bold, tc, ALIGN_LEFT, label);
+        float max_w = iw - 34.0f;
+        float sz = text_fit(0.56f, 0.43f, bold, max_w, label);
+        text_draw(ix + 29.0f, ry + 15.0f, sz, bold, tc, ALIGN_LEFT, label);
+        if (k == CC_SCREENSHOT || k == CC_STANDBY || k == CC_SETTINGS)
+            gfx_rect(ix + 4.0f, ry + row_h + 1.5f, iw - 8.0f, 1.0f, div_col);
     }
 
-    /* "Now playing" mini-card next to the sidebar when music is playing */
-    draw_cc_music(ui, sx + sw + 14.0f, SCREEN_H - 58.0f, e, top);
+    gfx_rect(ix + 2.0f, FOOTER_Y, iw - 4.0f, 1.0f, div_col);
+    draw_select_back(ui, ix + 6.0f, 257.0f, 1, e);
+
+    /* "Now playing" mini-card next to the sidebar when music is playing (above the main footer bar) */
+    draw_cc_music(ui, sx + sw + 14.0f, FOOTER_Y - 56.0f, e, top);
 }
 
 /* Quick Settings (START): right-side drawer with Volume, Brightness, CPU clock, and Music controls. */
@@ -6483,14 +6703,15 @@ static void draw_qs(Ui *ui)
                 const Track *tr = music_track(cur);
                 if (mstate == MUSIC_PLAYING) {
                     for (int b = 0; b < 3; b++) {
-                        float bh = 3.0f + 6.0f * (0.5f + 0.5f * sinf(ui->time * (7.0f + b * 2.3f) + b));
+                        float bh = g_reduce_motion ? (5.0f + (b == 1 ? 3.0f : 0.0f))
+                                                   : (3.0f + 6.0f * (0.5f + 0.5f * sinf(ui->time * (7.0f + b * 2.3f) + b)));
                         gfx_rect(cx + 10.0f + b * 3.5f, ys[k] + 15.0f - bh, 2.2f, bh, accent);
                     }
                 } else {
                     draw_note(cx + 14.0f, ys[k] + 11.5f, 9.0f, accent);
                 }
                 char mtitle[80], martist[64];
-                text_ellipsis(mtitle, sizeof(mtitle), tr ? tr->title : "", 0.52f, cw - 34.0f);
+                text_ellipsis_bold(mtitle, sizeof(mtitle), tr ? tr->title : "", 0.52f, sel, cw - 34.0f);
                 text_ellipsis(martist, sizeof(martist), (tr && tr->artist[0]) ? tr->artist : L(S_UNKNOWN_ARTIST), 0.44f, cw - 20.0f);
                 text_draw(cx + 24.0f, ys[k] + 15.0f, 0.52f, sel, fg, ALIGN_LEFT, mtitle);
                 text_draw(cx + 10.0f, ys[k] + 26.5f, 0.44f, 0, dim, ALIGN_LEFT, martist);
@@ -6535,6 +6756,13 @@ static void draw_qs(Ui *ui)
                          with_alpha(LIGHT, 0.96f * e), with_alpha(DARK, e));
             text_draw(px_f + 16.0f, hy_f + 4.5f, 0.48f, 0, with_alpha(hdr_fg, 0.85f * e), ALIGN_LEFT, plbl);
         }
+    } else if (ui->qs_sel != QS_MUSIC) {
+        u32 arr = with_alpha(hdr_fg, 0.85f * e);
+        float ax = qx + qw - 27.0f;
+        float l[6] = { ax, hy_f, ax + 6.0f, hy_f - 4.0f, ax + 6.0f, hy_f + 4.0f };
+        gfx_fan(ax + 3.0f, hy_f, l, 3, arr);
+        float r[6] = { ax + 15.0f, hy_f, ax + 9.0f, hy_f - 4.0f, ax + 9.0f, hy_f + 4.0f };
+        gfx_fan(ax + 12.0f, hy_f, r, 3, arr);
     }
 }
 
@@ -6604,54 +6832,77 @@ static void draw_launch_confirm(Ui *ui)
     const Theme *th = theme_cur();
     float a = smooth(ui->launch_confirm_anim);
     float scale = lerpf(0.92f, 1.0f, a);
-    const float w = 300.0f * scale, h = 160.0f * scale;
+    const float w = 300.0f * scale, h = 166.0f * scale;
     const float x = (SCREEN_W - w) * 0.5f;
     const float y = (SCREEN_H - h) * 0.5f + (1.0f - a) * 5.0f;
     const float cx = SCREEN_W * 0.5f;
-    u32 panel = th->ink ? COLOR_ALPHA(th->ink->panel, (int)(238 * a)) : RGBA(20, 25, 35, (int)(238 * a));
-    u32 main_text = THEME_INK(th, text, TEXT_MAIN);
+    int idx = ui_selected(ui);
+    int has_bg = ui->bg_cur && ui->bg_index == idx;
+    u32 panel = th->ink ? COLOR_ALPHA(th->ink->panel, (int)(242 * a)) : RGBA(20, 25, 35, (int)(238 * a));
+    u32 main_text = has_bg ? THEME_INK(th, text_inverse, TEXT_MAIN) : THEME_INK(th, text, TEXT_MAIN);
     u32 accent = theme_toggle_on(th);
 
-    gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(0, 0, 0, (int)(110 * a)));
-    gfx_glow(x, y + 3.0f * scale, w, h, 10.0f * scale, RGBA(0, 0, 0, (int)(110 * a)));
-    gfx_round_rect(x, y, w, h, 10.0f * scale, panel);
+    gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(0, 0, 0, (int)(125 * a)));
+    gfx_glow(x, y + 3.0f * scale, w, h, 10.0f * scale, RGBA(0, 0, 0, (int)(120 * a)));
+    if (th->ink) {
+        gfx_round_rect(x, y, w, h, 10.0f * scale, COLOR_ALPHA(th->ink->border, (int)(240 * a)));
+        gfx_round_rect(x + 1.0f, y + 1.0f, w - 2.0f, h - 2.0f, 9.2f * scale, panel);
+    } else {
+        gfx_round_rect(x, y, w, h, 10.0f * scale, panel);
+    }
 
-    int idx = ui_selected(ui);
-    if (ui->bg_cur && ui->bg_index == idx) {
-        draw_rounded_tex(ui->bg_cur, x, y, w, h, 10.0f * scale, RGBA(255, 255, 255, (int)(255 * a)));
-        gfx_round_rect(x, y, w, h, 10.0f * scale, RGBA(8, 11, 19, (int)(112 * a)));
+    if (has_bg) {
+        draw_rounded_tex(ui->bg_cur, x + 1.0f, y + 1.0f, w - 2.0f, h - 2.0f, 9.2f * scale,
+                         RGBA(255, 255, 255, (int)(255 * a)));
+        gfx_round_rect(x + 1.0f, y + 1.0f, w - 2.0f, h - 2.0f, 9.2f * scale,
+                       RGBA(8, 11, 19, (int)(135 * a)));
     }
 
     IconSlot *slot = loader_icon(idx);
     float icon_w = 78.0f * scale, icon_h = 43.0f * scale;
-    float icon_x = cx - icon_w * 0.5f, icon_y = y + 14.0f * scale;
+    float icon_x = cx - icon_w * 0.5f, icon_y = y + 12.0f * scale;
     if (slot && slot->state == SLOT_READY && slot->tex) {
         gfx_round_rect(icon_x - 3.0f * scale, icon_y - 3.0f * scale,
                        icon_w + 6.0f * scale, icon_h + 6.0f * scale, 8.0f * scale,
                        RGBA(8, 11, 19, (int)(130 * a)));
         gfx_tex(slot->tex, icon_x, icon_y, icon_w, icon_h, RGBA(255, 255, 255, (int)(255 * a)));
     } else {
-        gfx_circle(cx, icon_y + icon_h * 0.5f, 20.0f * scale, COLOR_ALPHA(accent, (int)(48 * a)));
+        gfx_circle(cx, icon_y + icon_h * 0.5f, 20.0f * scale, COLOR_ALPHA(accent, (int)(56 * a)));
         text_draw(cx, icon_y + icon_h * 0.5f + 5.0f * scale, 0.72f * scale, 1,
-                  with_alpha(THEME_INK(th, pill_ink, DARK), a), ALIGN_CENTER, "?");
+                  with_alpha(main_text, a), ALIGN_CENTER, "?");
     }
     if (idx >= 0) {
         char item_name[96] = "";
         float max_name_w = w - 28.0f * scale;
         text_ellipsis(item_name, sizeof(item_name), ui->list->items[idx].title, 0.60f * scale, max_name_w);
         float name_scale = text_fit(0.60f * scale, 0.46f * scale, 1, max_name_w, item_name);
-        text_draw(cx, y + 76.0f * scale, name_scale, 1, with_alpha(main_text, a), ALIGN_CENTER, item_name);
+        text_draw(cx, y + 73.0f * scale, name_scale, 1, with_alpha(main_text, a), ALIGN_CENTER, item_name);
     }
 
-    text_draw(cx, y + 96.0f * scale, 0.52f * scale, 0, with_alpha(main_text, a), ALIGN_CENTER,
+    text_draw(cx, y + 92.0f * scale, 0.52f * scale, 0, with_alpha(main_text, a), ALIGN_CENTER,
               L(S_LAUNCH_CONFIRM));
 
-    const float bw = 88.0f * scale, bh = 25.0f * scale;
-    const float bx = cx - bw * 0.5f, by = y + 111.0f * scale;
+    const char *plbl = L(S_PLAY);
+    float ptw = text_width(0.48f * scale, 1, plbl);
+    float bw = fmaxf(92.0f * scale, 32.0f * scale + ptw);
+    const float bh = 24.0f * scale;
+    const float bx = cx - bw * 0.5f, by = y + 106.0f * scale;
     gfx_round_rect(bx, by, bw, bh, 9.0f * scale,
                    COLOR_ALPHA(RGBA(24, 130, 74, 255), (int)(255 * a)));
-    text_draw(cx, by + 17.5f * scale, 0.48f * scale, 1,
-              with_alpha(RGBA(255, 255, 255, 255), a), ALIGN_CENTER, L(S_PLAY));
+    float btn_x = cx - (14.0f * scale + ptw) * 0.5f;
+    theme_button(th, btn_x + 5.5f * scale, by + bh * 0.5f, 5.5f * scale, BTN_CROSS, 1,
+                 with_alpha(LIGHT, a), with_alpha(DARK, a));
+    text_draw(btn_x + 15.0f * scale, by + 16.5f * scale, 0.48f * scale, 1,
+              with_alpha(RGBA(255, 255, 255, 255), a), ALIGN_LEFT, plbl);
+
+    const char *clbl = L(S_BACK);
+    float ctw = text_width(0.46f * scale, 0, clbl);
+    float cancel_x = cx - (14.0f * scale + ctw) * 0.5f;
+    float cancel_y = y + 148.0f * scale;
+    theme_button(th, cancel_x + 5.0f * scale, cancel_y, 5.0f * scale, BTN_CIRCLE, has_bg || !th->ink || th->ink->dark,
+                 with_alpha(LIGHT, 0.90f * a), with_alpha(DARK, a));
+    text_draw(cancel_x + 14.0f * scale, cancel_y + 3.8f * scale, 0.46f * scale, 0,
+              with_alpha(main_text, 0.85f * a), ALIGN_LEFT, clbl);
 }
 
 static void draw_launch_transition(Ui *ui)
@@ -6659,27 +6910,27 @@ static void draw_launch_transition(Ui *ui)
     const Theme *th = theme_cur();
     float p = smooth(ui->launch);
     float fade = 1.0f - smooth(p * 2.2f);
-    float w = lerpf(300.0f, SCREEN_W, p), h = lerpf(160.0f, SCREEN_H, p);
+    float w = lerpf(300.0f, SCREEN_W, p), h = lerpf(166.0f, SCREEN_H, p);
     float x = (SCREEN_W - w) * 0.5f, y = (SCREEN_H - h) * 0.5f;
     float r = 10.0f * (1.0f - p);
     float cx = SCREEN_W * 0.5f;
     int idx = ui_selected(ui);
+    int has_bg = ui->bg_cur && ui->bg_index == idx;
     u32 panel = th->ink ? th->ink->panel : RGBA(20, 25, 35, 255);
-    u32 main_text = THEME_INK(th, text, TEXT_MAIN);
-    u32 accent = theme_toggle_on(th);
+    u32 main_text = has_bg ? THEME_INK(th, text_inverse, TEXT_MAIN) : THEME_INK(th, text, TEXT_MAIN);
 
     gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(0, 0, 0, (int)(110.0f * (1.0f - p))));
     gfx_round_rect(x, y, w, h, r, panel);
-    if (ui->bg_cur && ui->bg_index == idx) {
+    if (has_bg) {
         draw_rounded_tex(ui->bg_cur, x, y, w, h, r, RGBA(255, 255, 255, 255));
         if (p < 1.0f)
-            gfx_round_rect(x, y, w, h, r, RGBA(8, 11, 19, (int)(112.0f * (1.0f - p))));
+            gfx_round_rect(x, y, w, h, r, RGBA(8, 11, 19, (int)(135.0f * (1.0f - p))));
     }
 
     if (fade > 0.01f) {
         IconSlot *slot = loader_icon(idx);
         float icon_w = lerpf(78.0f, 120.0f, p), icon_h = lerpf(43.0f, 67.0f, p);
-        float icon_x = cx - icon_w * 0.5f, icon_y = y + 14.0f * (1.0f - p);
+        float icon_x = cx - icon_w * 0.5f, icon_y = y + 12.0f * (1.0f - p);
         if (slot && slot->state == SLOT_READY && slot->tex) {
             gfx_round_rect(icon_x - 3.0f, icon_y - 3.0f, icon_w + 6.0f, icon_h + 6.0f, 8.0f * (1.0f - p),
                            RGBA(8, 11, 19, (int)(130.0f * fade)));
@@ -6688,13 +6939,13 @@ static void draw_launch_transition(Ui *ui)
         if (idx >= 0) {
             char item_name[96] = "";
             text_ellipsis(item_name, sizeof(item_name), ui->list->items[idx].title, 0.60f, 272.0f);
-            float text_y = y + 76.0f * (1.0f - p);
+            float text_y = y + 73.0f * (1.0f - p);
             text_draw(cx, text_y, 0.60f, 1, with_alpha(main_text, fade), ALIGN_CENTER, item_name);
         }
-        text_draw(cx, y + 96.0f * (1.0f - p), 0.52f, 0,
+        text_draw(cx, y + 92.0f * (1.0f - p), 0.52f, 0,
                   with_alpha(main_text, fade), ALIGN_CENTER, L(S_LAUNCH_CONFIRM));
-        float button_w = lerpf(88.0f, 110.0f, p), button_h = lerpf(25.0f, 32.0f, p);
-        float button_y = y + 111.0f * (1.0f - p);
+        float button_w = lerpf(92.0f, 112.0f, p), button_h = lerpf(24.0f, 32.0f, p);
+        float button_y = y + 106.0f * (1.0f - p);
         gfx_round_rect(cx - button_w * 0.5f, button_y, button_w, button_h, 9.0f * (1.0f - p),
                        RGBA(24, 130, 74, (int)(255.0f * fade)));
         text_draw(cx, button_y + button_h * 0.70f, 0.48f, 1,
@@ -6733,8 +6984,7 @@ void ui_draw(Ui *ui)
     else if ((ui->tab == TAB_PICTURES || ui->tab == TAB_VIDEO || ui->tab == TAB_SEARCH) && (!th->ink || th->ink->dark || g_wallpaper[0]))
         gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(8, 8, 12, 150));
     draw_top_bar(ui);
-    if (ui->tab == TAB_GAMES || ui->tab == TAB_APPS || ui->tab == TAB_LIBRARY || ui->tab == TAB_MEDIA || ui->tab == TAB_MUSIC)
-        ui_draw_footer_bar(ui->intro * (ui->launch < 0 ? 1.0f : 1.0f - smooth(ui->launch * 2.0f)));
+    ui_draw_footer_bar(ui->intro * (ui->launch < 0 ? 1.0f : 1.0f - smooth(ui->launch * 2.0f)));
     if (ui->tab == TAB_MEDIA) {
         draw_media_row(ui);
     } else if (ui->tab == TAB_MUSIC) {
@@ -7125,6 +7375,10 @@ void ui_draw_standby(Ui *ui)
     gfx_begin(THEME_INK(th, panel_alt, CLEAR_COLOR));
     ui_draw_calm_backdrop(th, g_reduce_motion ? 0.0f : ui->time * 0.3f, ui->accent, 1);
 
+    int anniv_emblem = !has_cover_bg && !g_wallpaper[0] && (th->deco == DECO_ANNIV || th->deco == DECO_ANNIV_DARK);
+    if (anniv_emblem)
+        gfx_rect(0.0f, 0.0f, SCREEN_W, SCREEN_H, COLOR_ALPHA(th->top, 105));
+
     /* Album cover ambient backdrop (center-cropped aspect-fill with soft dark scrim & vignette) */
     if (has_cover_bg && cover_a > 0.01f) {
         float tw = (float)ui->cover->w, th_px = (float)ui->cover->h;
@@ -7221,14 +7475,23 @@ void ui_draw_standby(Ui *ui)
             snprintf(hh, sizeof(hh), "%02d", hour);
         snprintf(mm, sizeof(mm), "%02d", minute);
 
-        const float clk_sz = 1.8f, ampm_sz = 0.70f, ampm_gap = 6.0f;
-        float hw = text_width(clk_sz, 0, hh);
-        float cw = text_width(clk_sz, 0, ":");
-        float mw = text_width(clk_sz, 0, mm);
-        float aw = is_12h ? text_width(ampm_sz, 0, ampm) : 0.0f;
-        float total_w = hw + cw + mw + (is_12h ? (ampm_gap + aw) : 0.0f);
+        float max_clk_w = has_music ? (music_card_x - 16.0f - MARGIN - 16.0f) : (SCREEN_W - 64.0f);
+        float clk_sz = 1.8f, ampm_sz = 0.70f, ampm_gap = 6.0f;
+        float hw, cw, mw, aw, total_w;
+        for (;;) {
+            hw = text_width(clk_sz, 0, hh);
+            cw = text_width(clk_sz, 0, ":");
+            mw = text_width(clk_sz, 0, mm);
+            aw = is_12h ? text_width(ampm_sz, 0, ampm) : 0.0f;
+            total_w = hw + cw + mw + (is_12h ? (ampm_gap + aw) : 0.0f);
+            if (total_w <= max_clk_w || clk_sz <= 1.25f)
+                break;
+            clk_sz -= 0.05f;
+            ampm_sz = 0.70f * (clk_sz / 1.8f);
+            ampm_gap = 6.0f * (clk_sz / 1.8f);
+        }
         float tx = clock_center_x - total_w * 0.5f;
-        float cy = has_music ? 132.0f : 96.0f;
+        float cy = has_music ? 132.0f : (anniv_emblem ? 72.0f : 96.0f);
 
         text_draw(tx, cy, clk_sz, 0, clk_col, ALIGN_LEFT, hh);
         text_draw(tx + hw, cy, clk_sz, 0, with_alpha(clk_col, (second & 1) ? 0.45f : 1.0f), ALIGN_LEFT, ":");
@@ -7242,7 +7505,7 @@ void ui_draw_standby(Ui *ui)
 
     /* Calm charging progress bar + halo + status label below the date when charging */
     if (charging) {
-        float cy = has_music ? 132.0f : 96.0f;
+        float cy = has_music ? 132.0f : (anniv_emblem ? 72.0f : 96.0f);
         float bar_w = has_music ? 116.0f : 148.0f;
         float bar_x = clock_center_x - bar_w * 0.5f;
         float bar_y = cy + 31.0f;

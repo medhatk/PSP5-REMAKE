@@ -6,6 +6,7 @@
 #include <pspkernel.h>
 #include <pspctrl.h>
 #include <psputility.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,6 +21,7 @@
 #include "art.h"
 #include "config.h"
 #include "datetime.h"
+#include "ui.h"
 
 #define LIST_X   24.0f
 #define LIST_W   432.0f
@@ -1370,15 +1372,10 @@ static void text_view_draw(float a)
         u32 bar = t->ink ? COLOR_ALPHA(t->ink->shadow, 140) : RGBA(255, 255, 255, 70);
         gfx_round_rect(LIST_X + LIST_W - 6, ty, 3, th, 1.5f, fade(bar, a));
     }
+    ui_draw_footer_bar(a);
     const char *back = L(S_BACK);
     float w = 18 + text_width(0.56f, 0, back);
-    float x = SCREEN_W - 24 - w, y = 246;
-    if (t->ink) {
-        gfx_round_rect(x - 9, y - 11, w + 18, 22, 11, COLOR_ALPHA(t->ink->border, (int)(230 * a)));
-        gfx_round_rect(x - 8, y - 10, w + 16, 20, 10, COLOR_ALPHA(t->ink->panel, (int)(235 * a)));
-    } else {
-        gfx_round_rect(x - 9, y - 11, w + 18, 22, 11, RGBA(0, 0, 0, (int)(120 * a)));
-    }
+    float x = SCREEN_W - 16 - w, y = 257;
     theme_button(t, x + 6.5f, y, 6.5f, back_btn(), 0, fade(LIGHT, a), fade(DARK, a));
     text_draw(x + 18, y + 4.5f, 0.56f, 0, fade(THEME_INK(t, text, TEXT_MAIN), a), ALIGN_LEFT, back);
 }
@@ -1411,7 +1408,7 @@ static void view_update(const UiInput *in)
             break;
         }
     }
-    if (in->pressed & ok_mask()) {
+    if (in->pressed & PSP_CTRL_SQUARE) {
         char path[MAX_PATH];
         join(path, sizeof(path), s_path, s_items[s_sel].name);
         if (strlen(path) >= sizeof(g_wallpaper)) { /* får inte plats i psp5.cfg */
@@ -1444,7 +1441,7 @@ static void view_draw(void)
     text_ellipsis(name, sizeof(name), s_items[s_sel].shown, 0.6f, SCREEN_W - 2 * LIST_X);
     text_draw(LIST_X, 26, 0.6f, 0, fg, ALIGN_LEFT, name);
     float x = LIST_X, y = 250;
-    theme_button(t, x + 6.5f, y, 6.5f, ok_btn(), 1, LIGHT, DARK);
+    theme_button(t, x + 6.5f, y, 6.5f, BTN_SQUARE, 1, LIGHT, DARK);
     text_draw(x + 17, y + 4.5f, 0.54f, 0, fg, ALIGN_LEFT, L(S_SET_WALLPAPER));
     x += 17 + text_width(0.54f, 0, L(S_SET_WALLPAPER)) + 14;
     theme_button(t, x + 6.5f, y, 6.5f, back_btn(), 1, LIGHT, DARK);
@@ -1541,8 +1538,8 @@ int files_update(const UiInput *in, float dt)
 {
     s_confirm_circle = sys_confirm_is_circle();
     s_time += dt;
-    s_open = clampf(s_open + dt * 4, 0, 1);
-    s_menu_anim = clampf(s_menu_anim + (s_menu ? 7 : -7) * dt, 0, 1);
+    s_open = clampf(s_open + dt * (g_reduce_motion ? 20.0f : 4.0f), 0, 1);
+    s_menu_anim = clampf(s_menu_anim + (s_menu ? 7 : -7) * (g_reduce_motion ? 3.5f : 1.0f) * dt, 0, 1);
     if (s_toast_time > 0)
         s_toast_time -= dt;
 
@@ -1750,13 +1747,7 @@ static void draw_hints(const Theme *t, float a)
     float w = -14;
     for (int i = 0; i < n; i++)
         w += 18 + text_width(0.56f, 0, L(h[i].text)) + 14;
-    float x = SCREEN_W - 24 - w, y = 246;
-    if (t->ink) {
-        gfx_round_rect(x - 9, y - 11, w + 18, 22, 11, COLOR_ALPHA(t->ink->border, (int)(230 * a)));
-        gfx_round_rect(x - 8, y - 10, w + 16, 20, 10, COLOR_ALPHA(t->ink->panel, (int)(235 * a)));
-    } else {
-        gfx_round_rect(x - 9, y - 11, w + 18, 22, 11, RGBA(0, 0, 0, (int)(120 * a)));
-    }
+    float x = SCREEN_W - 16 - w, y = 257;
     u32 lbl = fade(THEME_INK(t, text, TEXT_MAIN), a);
     for (int i = 0; i < n; i++) {
         theme_button(t, x + 6.5f, y, 6.5f, h[i].btn, 0, fade(LIGHT, a), fade(DARK, a));
@@ -1772,14 +1763,19 @@ static void draw_header(const Theme *t, float a, float slide)
     u32 dim = fade(THEME_INK(t, text_dim, TEXT_DIM), a);
     text_draw(LIST_X + 4 + slide, 34, 0.95f, 0, main, ALIGN_LEFT, L(S_FILES));
     if (s_total) { /* ledigt utrymme och en tunn stapel, som PS5:s lagringsvy */
-        char num[24], line[64];
+        char num[24], tot[24], free_txt[48], line[72];
         fmt_size(num, sizeof(num), s_free);
-        snprintf(line, sizeof(line), L(S_F_FREE), num);
+        fmt_size(tot, sizeof(tot), s_total);
+        snprintf(free_txt, sizeof(free_txt), L(S_F_FREE), num);
+        snprintf(line, sizeof(line), "%s / %s", free_txt, tot);
         float right = LIST_X + LIST_W;
-        text_draw(right, 28, 0.5f, 0, dim, ALIGN_RIGHT, line);
+        text_draw(right, 28, 0.48f, 0, dim, ALIGN_RIGHT, line);
         float bw = 120, used = 1 - (float)s_free / (float)s_total;
-        gfx_round_rect(right - bw, 34, bw, 4, 2, fade(THEME_INK(t, panel_deep, RGBA(255, 255, 255, 40)), a));
-        gfx_round_rect(right - bw, 34, bw * clampf(used, 0.02f, 1), 4, 2, fade(t->accent, a));
+        float fill_w = (s_total > s_free) ? fmaxf(6.0f, bw * clampf(used, 0.0f, 1.0f)) : 0.0f;
+        gfx_round_rect(right - bw, 34, bw, 5, 2.5f, fade(THEME_INK(t, panel_deep, RGBA(255, 255, 255, 40)), a));
+        gfx_ring(right - bw, 34, bw, 5, 2.5f, fade(THEME_INK(t, border, RGBA(255, 255, 255, 50)), a));
+        if (fill_w > 0.0f)
+            gfx_round_rect(right - bw, 34, fill_w, 5, 2.5f, fade(t->accent, a));
     }
     if (s_path[0]) { /* sökvägen, kortad från vänster */
         const char *p = s_path;
@@ -1794,6 +1790,15 @@ static void draw_header(const Theme *t, float a, float slide)
 
 static void draw_list(const Theme *t, float a, float slide)
 {
+    float card_x = LIST_X - 6, card_y = LIST_TOP - 4;
+    float card_w = LIST_W + 12, card_h = ROWS * ROW_H + 8;
+    u32 card_bg = t->ink ? COLOR_ALPHA(t->ink->panel, (int)(236 * a))
+                : t == theme_get(0) ? RGBA(16, 22, 32, (int)(210 * a))
+                                    : RGBA(14, 18, 26, (int)(195 * a));
+    u32 card_br = t->ink ? COLOR_ALPHA(t->ink->border, (int)(220 * a)) : RGBA(255, 255, 255, (int)(28 * a));
+    gfx_round_rect(card_x, card_y, card_w, card_h, 9, card_bg);
+    gfx_ring(card_x, card_y, card_w, card_h, 9, card_br);
+
     if (!s_count) {
         text_draw(SCREEN_W / 2, 140, 0.66f, 0, fade(THEME_INK(t, text_dim, TEXT_DIM), a), ALIGN_CENTER, L(S_F_EMPTY));
         return;
@@ -1809,14 +1814,19 @@ static void draw_list(const Theme *t, float a, float slide)
         int sel = i == s_sel && !s_menu;
         if (e->marked) {
             u32 mk = t->ink ? COLOR_ALPHA(t->ink->panel_deep, 130) : COLOR_ALPHA(t->accent, 46);
-            gfx_rect(LIST_X, y, LIST_W, ROW_H, fade(mk, a));
+            gfx_round_rect(LIST_X + 2, y + 1, LIST_W - 4, ROW_H - 2, 6, fade(mk, a));
         }
         if (sel) {
-            gfx_rect(LIST_X, y, LIST_W, ROW_H,
-                     t->ink ? COLOR_ALPHA(t->ink->sel_fill, (int)(255 * a)) : RGBA(255, 255, 255, (int)(16 * a)));
+            if (t->ink) {
+                gfx_round_rect(LIST_X + 2, y + 1, LIST_W - 4, ROW_H - 2, 6, COLOR_ALPHA(t->ink->sel_fill, (int)(255 * a)));
+                gfx_ring(LIST_X + 2, y + 1, LIST_W - 4, ROW_H - 2, 6, COLOR_ALPHA(t->ink->sel_edge, (int)(220 * a)));
+            } else {
+                gfx_round_rect(LIST_X + 2, y + 1, LIST_W - 4, ROW_H - 2, 6, RGBA(255, 255, 255, (int)(36 * a)));
+                gfx_ring(LIST_X + 2, y + 1, LIST_W - 4, ROW_H - 2, 6, RGBA(236, 240, 246, (int)(210 * a)));
+            }
         } else if (i < s_count - 1 && i + 1 != s_sel) {
             u32 sep = t->ink ? COLOR_ALPHA(t->ink->border, (int)(170 * a)) : RGBA(255, 255, 255, (int)(22 * a));
-            gfx_rect(LIST_X + 4, y + ROW_H - 0.5f, LIST_W - 8, 1, sep);
+            gfx_rect(LIST_X + 6, y + ROW_H - 0.5f, LIST_W - 12, 1, sep);
         }
         float x = LIST_X + 8 + slide;
         if (any) {
@@ -1839,7 +1849,7 @@ static void draw_list(const Theme *t, float a, float slide)
         float h = ROWS * ROW_H, th = clampf(h * ROWS / s_count, 12, h);
         float ty = LIST_TOP + (h - th) * s_scroll / (s_count - ROWS);
         u32 bar = t->ink ? COLOR_ALPHA(t->ink->shadow, 140) : RGBA(255, 255, 255, 70);
-        gfx_round_rect(LIST_X + LIST_W + 6, ty, 3, th, 1.5f, fade(bar, a));
+        gfx_round_rect(LIST_X + LIST_W + 9, ty, 3, th, 1.5f, fade(bar, a));
     }
 }
 
@@ -1996,38 +2006,32 @@ static void draw_progress(const Theme *t)
 static void draw_scene(void)
 {
     const Theme *t = theme_cur();
-    float a = s_open, slide = (1 - a) * 10;
+    float a = s_open, slide = g_reduce_motion ? 0.0f : (1 - a) * 10;
     if (s_viewing) {
         view_draw();
     } else if (s_text_viewing) {
         text_view_draw(a);
     } else {
         static const float neutral[3] = { 120, 120, 120 };
-        theme_backdrop(t, s_time, neutral, 1, 1);
+        theme_backdrop(t, g_reduce_motion ? 0.0f : s_time, neutral, 1, 1);
         draw_header(t, a, slide);
         draw_list(t, a, slide);
+        ui_draw_footer_bar(a);
         if (s_clip_n) { /* urklippet nere till vänster */
             char line[64];
             snprintf(line, sizeof(line), "%s: %d", L(s_clip_move ? S_F_MOVE : S_F_COPY), s_clip_n);
             u32 cb_body = t->ink && t->ink->dark ? t->ink->border_hi : THEME_INK(t, panel_deep, RGBA(214, 214, 220, 255));
             u32 cb_clip = t->ink && t->ink->dark ? t->ink->text_dim : THEME_INK(t, shadow, RGBA(150, 152, 160, 255));
-            gfx_round_rect(LIST_X, 238, 12, 15, 2, fade(cb_body, a));
-            gfx_rect(LIST_X + 3, 236, 6, 4, fade(cb_clip, a));
-            text_draw(LIST_X + 18, 250.5f, 0.54f, 0, fade(THEME_INK(t, text, TEXT_MAIN), a), ALIGN_LEFT, line);
+            gfx_round_rect(LIST_X, 250, 12, 14, 2, fade(cb_body, a));
+            gfx_rect(LIST_X + 3, 248, 6, 4, fade(cb_clip, a));
+            text_draw(LIST_X + 18, 261.5f, 0.54f, 0, fade(THEME_INK(t, text, TEXT_MAIN), a), ALIGN_LEFT, line);
         }
         draw_hints(t, a * (1 - s_menu_anim));
         draw_menu(t);
         draw_progress(t);
     }
-    if (s_toast_time > 0) {
-        float ta = clampf(s_toast_time / 0.4f, 0, 1);
-        float w = text_width(0.6f, 0, s_toast) + 30;
-        gfx_round_rect((SCREEN_W - w) / 2, 128, w, 26, 7,
-                       COLOR_ALPHA(THEME_INK(t, graphite, RGBA(44, 45, 52, 255)), (int)(245 * ta)));
-        text_draw(SCREEN_W / 2, 145, 0.6f, 0,
-                  COLOR_ALPHA(THEME_INK(t, text_inverse, RGBA(240, 240, 245, 255)), (int)(255 * ta)),
-                  ALIGN_CENTER, s_toast);
-    }
+    if (s_toast_time > 0)
+        ui_draw_toast_pill(s_toast, clampf(s_toast_time / 0.4f, 0.0f, 1.0f));
     osd_draw();
     if (a < 1)
         gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(0, 0, 0, (int)(255 * (1 - a))));

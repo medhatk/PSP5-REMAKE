@@ -9,6 +9,7 @@
 #include <string.h>
 #include <strings.h>
 #include "info.h"
+#include "config.h"
 #include "datetime.h"
 #include "iso.h"
 #include "lang.h"
@@ -19,13 +20,14 @@
 #include "system.h"
 #include "theme.h"
 #include "umd.h"
+#include "ui.h"
 
 #define TITLE_Y     34.0f
 #define LEFT_X      24.0f
 #define LEFT_W      136.0f
 #define RIGHT_X     172.0f
 #define RIGHT_W     284.0f
-#define ROW_H       26.0f
+#define ROW_H       25.0f
 #define LIST_TOP    58.0f
 #define LIST_ROWS   7
 #define LIST_BOTTOM (LIST_TOP + LIST_ROWS * ROW_H)
@@ -484,7 +486,7 @@ static int vertical(const UiInput *in, float dt)
 
 int info_update(const UiInput *in, float dt)
 {
-    S.open = clampf(S.open + dt * 5.0f, 0, 1);
+    S.open = clampf(S.open + dt * (g_reduce_motion ? 20.0f : 5.0f), 0, 1);
     S.time += dt;
 
     if (S.measure_row >= 0) {
@@ -556,10 +558,17 @@ static void draw_row(const Theme *th, const Row *r, float y, int selected, int l
         return;
     }
     if (selected) {
-        gfx_rect(RIGHT_X, y, RIGHT_W, ROW_H, RGBA(255, 255, 255, (int)(16 * a)));
-        gfx_frame(RIGHT_X, y, RIGHT_W, ROW_H, 1, fade(RGBA(232, 232, 236, 230), a));
+        if (th->ink) {
+            theme_sel_box(th, RIGHT_X + 2, y + 1, RIGHT_W - 4, ROW_H - 2, 6, fade(RGBA(236, 236, 240, 255), a));
+        } else {
+            gfx_round_rect(RIGHT_X + 2, y + 1, RIGHT_W - 4, ROW_H - 2, 6, theme_row_fill(th, a));
+            gfx_ring(RIGHT_X + 2, y + 1, RIGHT_W - 4, ROW_H - 2, 6, theme_row_ring(th, a));
+        }
+        main_c = THEME_INK(th, sel_ink, TEXT_MAIN);
+        dim_c = th->ink ? th->ink->text_dim : TEXT_MAIN;
     } else if (!last && !next_selected) {
-        gfx_rect(RIGHT_X + 4, y + ROW_H - 1, RIGHT_W - 8, 1, RGBA(255, 255, 255, (int)(26 * a)));
+        u32 sep = th->ink ? COLOR_ALPHA(th->ink->border, (int)(160 * a)) : RGBA(255, 255, 255, (int)(26 * a));
+        gfx_rect(RIGHT_X + 6, y + ROW_H - 1, RIGHT_W - 12, 1, sep);
     }
     text_draw(RIGHT_X + 8, y + 17, r->ls, 0, fade(main_c, a), ALIGN_LEFT, r->label);
     text_draw(RIGHT_X + RIGHT_W - 8, y + 17, r->vs, 0, fade(dim_c, a), ALIGN_RIGHT, r->shown);
@@ -569,11 +578,20 @@ void info_draw(void)
 {
     const Theme *th = theme_cur();
     static const float neutral[3] = { 120, 120, 120 };
-    float a = S.open, slide = (1 - a) * 10;
+    float a = S.open, slide = g_reduce_motion ? 0.0f : (1 - a) * 10;
     gfx_begin(THEME_INK(th, panel_alt, RGBA(20, 20, 24, 255)));
-    theme_backdrop(th, S.time, neutral, 1, 1);
+    theme_backdrop(th, g_reduce_motion ? 0.0f : S.time, neutral, 1, 1);
     text_draw(LEFT_X + 4 + slide, TITLE_Y, 0.95f, 0, fade(THEME_INK(th, text, TEXT_MAIN), a), ALIGN_LEFT, L(S_INFO));
     draw_left(th, a, slide);
+
+    float card_x = RIGHT_X - 6, card_y = LIST_TOP - 6;
+    float card_w = RIGHT_W + 12, card_h = LIST_ROWS * ROW_H + 12;
+    u32 card_bg = th->ink ? COLOR_ALPHA(th->ink->panel, (int)(242 * a))
+                : th == theme_get(0) ? RGBA(16, 22, 32, (int)(232 * a))
+                                     : RGBA(14, 18, 26, (int)(208 * a));
+    u32 card_br = th->ink ? COLOR_ALPHA(th->ink->border, (int)(235 * a)) : RGBA(255, 255, 255, (int)(30 * a));
+    gfx_round_rect(card_x, card_y, card_w, card_h, 10, card_bg);
+    gfx_ring(card_x, card_y, card_w, card_h, 10, card_br);
 
     gfx_clip(0, LIST_TOP - 2, SCREEN_W, LIST_ROWS * ROW_H + 4);
     float top = LIST_TOP - S.scroll;
@@ -586,12 +604,16 @@ void info_draw(void)
         draw_row(th, &s_rows[i], y, i == S.sel, i == s_n - 1, i + 1 == S.sel, a * edge);
     }
     gfx_clip_reset();
+    if (s_n > LIST_ROWS)
+        ui_draw_scrollbar(card_x + card_w - 6.0f, LIST_TOP, LIST_ROWS * ROW_H - 4.0f,
+                          S.scroll, LIST_ROWS * ROW_H, s_n * ROW_H, a);
 
+    ui_draw_footer_bar(a);
     /* the back hint, like the other screens */
     {
         const char *back = L(S_BACK);
         float w = 13.0f + 5.0f + text_width(0.56f, 0, back);
-        float x = SCREEN_W - 22.0f - w, y = 252.0f;
+        float x = SCREEN_W - 16.0f - w, y = 257.0f;
         theme_button(th, x + 6.5f, y, 6.5f, S.confirm_circle ? BTN_CROSS : BTN_CIRCLE, 0,
                      fade(RGBA(236, 236, 240, 255), a), fade(RGBA(18, 22, 30, 255), a));
         text_draw(x + 18.0f, y + 4.5f, 0.56f, 0, fade(THEME_INK(th, text, TEXT_MAIN), a), ALIGN_LEFT, back);

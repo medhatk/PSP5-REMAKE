@@ -350,11 +350,11 @@ static void usb_mode(void)
         const Theme *th = theme_cur();
         gfx_begin(THEME_INK(th, panel_alt, RGBA(20, 20, 24, 255)));
         static const float neutral[3] = { 120, 120, 120 };
-        theme_backdrop(th, t, neutral, 1, 1); /* som inställningarna */
+        theme_backdrop(th, g_reduce_motion ? 0.0f : t, neutral, 1, 1); /* som inställningarna */
         u32 usb_main = THEME_INK(th, text, RGBA(238, 238, 242, 255));
         u32 usb_dim = THEME_INK(th, text_dim, RGBA(160, 162, 172, 255));
         text_draw(28, 34, 0.95f, 0, usb_main, ALIGN_LEFT, L(S_USB_MODE));
-        float pulse = 0.6f + 0.4f * sinf(t * 3);
+        float pulse = g_reduce_motion ? 0.85f : (0.6f + 0.4f * sinf(t * 3));
         u32 ring_base = th->ink && th->ink->dark ? th->ink->border_hi : THEME_INK(th, shadow, RGBA(255, 255, 255, 255));
         gfx_circle(SCREEN_W / 2, 120, 26, COLOR_ALPHA(ring_base, state == 2 ? (th->ink ? 70 : 40) : (int)((th->ink ? 55 : 30) * pulse)));
         u32 ok_col = THEME_INK(th, ok, RGBA(120, 220, 150, 255));
@@ -364,11 +364,18 @@ static void usb_mode(void)
                   L(state == 2 ? S_USB_CONNECTED : S_USB_WAITING));
         text_draw(SCREEN_W / 2, 196, 0.56f, 0, usb_dim, ALIGN_CENTER,
                   L(S_USB_EJECT));
-        theme_button(th, SCREEN_W / 2 - 40, 246, 6.5f, BTN_CIRCLE, 0, RGBA(236, 236, 240, 255), RGBA(20, 20, 26, 255));
-        text_draw(SCREEN_W / 2 - 28, 250.5f, 0.58f, 0, usb_main, ALIGN_LEFT, L(S_USB_EXIT));
+        {
+            const char *exit_lbl = L(S_USB_EXIT);
+            float ew = 18.0f + text_width(0.58f, 0, exit_lbl);
+            float ex = (SCREEN_W - ew) * 0.5f;
+            int back_btn = sys_confirm_is_circle() ? BTN_CROSS : BTN_CIRCLE;
+            theme_button(th, ex + 6.5f, 246, 6.5f, back_btn, 0, RGBA(236, 236, 240, 255), RGBA(20, 20, 26, 255));
+            text_draw(ex + 18.0f, 250.5f, 0.58f, 0, usb_main, ALIGN_LEFT, exit_lbl);
+        }
         osd_draw();
-        if (t < 0.25f) /* tonas in från svart, som filhanteraren */
-            gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(0, 0, 0, (int)(255 * (1 - t / 0.25f))));
+        float fade_in = g_reduce_motion ? 0.08f : 0.25f;
+        if (t < fade_in) /* tonas in från svart, som filhanteraren */
+            gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(0, 0, 0, (int)(255 * (1 - t / fade_in))));
         gfx_end();
     }
     s_usb_mode = 0;

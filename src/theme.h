@@ -81,6 +81,9 @@ u32 theme_toggle_on(const Theme *t);
 void theme_button(const Theme *t, float cx, float cy, float r, int kind, int on_dark, u32 plate, u32 mark);
 /* Markerad rad/kapsel: befintliga teman ritar legacy_fill, ljusa teman får sel_edge + sel_fill. */
 void theme_sel_box(const Theme *t, float x, float y, float w, float h, float r, u32 legacy_fill);
+/* Temabaserad fyllning och kant för listrader där texten förblir ljus (t.ex. inställningar/sparfiler). */
+u32 theme_row_fill(const Theme *t, float a);
+u32 theme_row_ring(const Theme *t, float a);
 
 /* Frigör eventuella cachade bakgrundstexturer (t.ex. 30th Anniversary). */
 void theme_term(void);

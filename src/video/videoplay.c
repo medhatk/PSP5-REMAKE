@@ -16,6 +16,8 @@
 #include "lang.h"
 #include "look.h"
 #include "popup.h"
+#include "theme.h"
+#include "ui.h"
 
 #define OVERLAY_SHOW 3.0f
 #define OVERLAY_FADE 0.5f
@@ -738,13 +740,6 @@ int videoplay_update(VideoPlayer *v, u32 pressed, u32 held, int lx, int ly, floa
     return 0;
 }
 
-/* a key sign of the overlay: a light pill with a dark letter */
-static void key_sign(float cx, float cy, const char *label, float a)
-{
-    gfx_round_rect(cx - 13, cy - 8, 26, 16, 5, RGBA(190, 192, 200, (int)(210 * a)));
-    text_draw(cx, cy + 4, 0.5f, 1, RGBA(28, 28, 34, (int)(255 * a)), ALIGN_CENTER, label);
-}
-
 static void draw_video_frame(VideoPlayer *v)
 {
     const VideoFrame *frame = video_picture(v->vid);
@@ -760,14 +755,20 @@ static void draw_video_frame(VideoPlayer *v)
 
 static void draw_overlay(const VideoPlayer *v, float a)
 {
-    gfx_gradient_v(0, 0, SCREEN_W, 56, RGBA(0, 0, 0, (int)(150 * a)), RGBA(0, 0, 0, 0));
-    gfx_gradient_v(0, SCREEN_H - 100, SCREEN_W, 100, RGBA(0, 0, 0, 0), RGBA(0, 0, 0, (int)(170 * a)));
+    gfx_gradient_v(0, 0, SCREEN_W, 64, RGBA(0, 0, 0, (int)(160 * a)), RGBA(0, 0, 0, 0));
+    gfx_gradient_v(0, SCREEN_H - 100, SCREEN_W, 100, RGBA(0, 0, 0, 0), RGBA(0, 0, 0, (int)(175 * a)));
     char n[24];
     snprintf(n, sizeof(n), "%d/%d", v->index + 1, v->count);
     text_draw(SCREEN_W / 2, 31, 0.8f, 0, RGBA(238, 238, 242, (int)(255 * a)), ALIGN_CENTER, n);
     if (v->count > 1) {
-        key_sign(34, 26, "L", a);
-        key_sign(SCREEN_W - 34, 26, "R", a);
+        ui_draw_key_cap(25.0f, 26.0f, "L", a);
+        ui_draw_key_cap(SCREEN_W - 25.0f - 18.0f, 26.0f, "R", a);
+    }
+    const char *name = (v->files && v->index >= 0 && v->index < v->count) ? current_name(v) : NULL;
+    if (name && name[0]) {
+        char title[96];
+        text_ellipsis(title, sizeof(title), name, 0.56f, SCREEN_W - 64.0f);
+        text_draw(SCREEN_W / 2.0f, 48.0f, 0.56f, 0, RGBA(220, 224, 232, (int)(225 * a)), ALIGN_CENTER, title);
     }
     if (!v->vid || v->failed)
         return;
@@ -791,10 +792,40 @@ static void draw_overlay(const VideoPlayer *v, float a)
         gfx_rect(kx - 4, BAR_Y - 5, 3, 10, dark);
         gfx_rect(kx + 1, BAR_Y - 5, 3, 10, dark);
     }
+    {
+        const Theme *th = theme_cur();
+        const char *play_lbl = L(v->paused || v->ended ? S_PLAY : S_PAUSE);
+        const char *seek_lbl = "10s";
+        const char *back_lbl = L(S_BACK);
+        float pw = text_width(0.52f, 0, play_lbl);
+        float sw = text_width(0.52f, 0, seek_lbl);
+        float bw_lbl = text_width(0.52f, 0, back_lbl);
+        float gap = 16.0f;
+        float total_w = (16.0f + pw) + gap + (18.0f + sw) + gap + (16.0f + bw_lbl);
+        float hx = (SCREEN_W - total_w) * 0.5f;
+        float hy = 256.0f;
+        u32 fg = RGBA(228, 230, 236, (int)(230 * a));
+        u32 plate = RGBA(236, 236, 240, (int)(245 * a));
+
+        theme_button(th, hx + 6.0f, hy, 6.0f, BTN_CROSS, 1, plate, dark);
+        text_draw(hx + 16.0f, hy + 4.0f, 0.52f, 0, fg, ALIGN_LEFT, play_lbl);
+        hx += 16.0f + pw + gap;
+
+        float ltri[6] = { hx, hy, hx + 5.0f, hy - 3.6f, hx + 5.0f, hy + 3.6f };
+        float rtri[6] = { hx + 13.0f, hy, hx + 8.0f, hy - 3.6f, hx + 8.0f, hy + 3.6f };
+        gfx_fan(hx + 2.5f, hy, ltri, 3, fg);
+        gfx_fan(hx + 10.5f, hy, rtri, 3, fg);
+        text_draw(hx + 18.0f, hy + 4.0f, 0.52f, 0, fg, ALIGN_LEFT, seek_lbl);
+        hx += 18.0f + sw + gap;
+
+        theme_button(th, hx + 6.0f, hy, 6.0f, BTN_CIRCLE, 1, plate, dark);
+        text_draw(hx + 16.0f, hy + 4.0f, 0.52f, 0, fg, ALIGN_LEFT, back_lbl);
+    }
 }
 
 static void draw_question(const VideoPlayer *v, float a)
 {
+    const Theme *th = theme_cur();
     char first[64], t[16];
     say_time(t, sizeof(t), v->resume_at);
     snprintf(first, sizeof(first), L(S_VID_RESUME), t);
@@ -808,11 +839,14 @@ static void draw_question(const VideoPlayer *v, float a)
     popup_panel(x, y, w, h, POPUP_DARK, a);
     for (int k = 0; k < 2; k++) {
         float ry = y + POPUP_EDGE + k * POPUP_ITEM;
-        u32 col = POPUP_TEXT;
-        if (k == v->ask_sel)
-            popup_choice(x + POPUP_EDGE, ry, w - 2 * POPUP_EDGE, POPUP_ITEM, a);
-        else
+        u32 col = THEME_INK(th, text, POPUP_TEXT);
+        if (k == v->ask_sel) {
+            popup_choice(x + POPUP_EDGE, ry, w - 2 * POPUP_EDGE, POPUP_ITEM - 2, a);
+            if (th->ink)
+                col = th->ink->sel_ink;
+        } else {
             col = COLOR_ALPHA(col, 204);
+        }
         text_draw(x + 16, ry + 18, 0.62f, 0, COLOR_ALPHA(col, (int)(((col >> 24) & 0xFF) * a)), ALIGN_LEFT, rows[k]);
     }
 }

@@ -563,10 +563,10 @@ float text_fit(float size, float min_size, int bold, float max_w, const char *s)
     return size;
 }
 
-void text_ellipsis(char *out, int out_size, const char *s, float size, float max_w)
+void text_ellipsis_bold(char *out, int out_size, const char *s, float size, int bold, float max_w)
 {
     snprintf(out, out_size, "%s", s);
-    if (text_width(size, 0, out) <= max_w)
+    if (text_width(size, bold, out) <= max_w)
         return;
     char buf[256];
     snprintf(buf, sizeof(buf), "%s", s);
@@ -576,10 +576,15 @@ void text_ellipsis(char *out, int out_size, const char *s, float size, float max
             ;
         buf[n] = 0;
         snprintf(out, out_size, "%s...", buf);
-    } while (n > 0 && text_width(size, 0, out) > max_w);
+    } while (n > 0 && text_width(size, bold, out) > max_w);
 }
 
-int text_wrap(const char *s, float size, float max_w, char lines[][96], int max_lines)
+void text_ellipsis(char *out, int out_size, const char *s, float size, float max_w)
+{
+    text_ellipsis_bold(out, out_size, s, size, 0, max_w);
+}
+
+int text_wrap_bold(const char *s, float size, int bold, float max_w, char lines[][96], int max_lines)
 {
     int n = 0;
     if (!s || max_lines <= 0)
@@ -587,8 +592,8 @@ int text_wrap(const char *s, float size, float max_w, char lines[][96], int max_
     while (*s == ' ')
         s++;
     while (*s && n < max_lines) {
-        if (n == max_lines - 1 && text_width(size, 0, s) > max_w) {
-            text_ellipsis(lines[n++], 96, s, size, max_w);
+        if (n == max_lines - 1 && text_width(size, bold, s) > max_w) {
+            text_ellipsis_bold(lines[n++], 96, s, size, bold, max_w);
             break;
         }
         char buf[96];
@@ -604,7 +609,7 @@ int text_wrap(const char *s, float size, float max_w, char lines[][96], int max_
                 break;
             memcpy(buf, s, i + l);
             buf[i + l] = 0;
-            if (i > 0 && text_width(size, 0, buf) > max_w)
+            if (i > 0 && text_width(size, bold, buf) > max_w)
                 break;
             if (s[i] == ' ')
                 last_space = i;
@@ -619,6 +624,11 @@ int text_wrap(const char *s, float size, float max_w, char lines[][96], int max_
             s++;
     }
     return n;
+}
+
+int text_wrap(const char *s, float size, float max_w, char lines[][96], int max_lines)
+{
+    return text_wrap_bold(s, size, 0, max_w, lines, max_lines);
 }
 
 void text_draw(float x, float y, float size, int bold, u32 color, int align, const char *s)
