@@ -48,6 +48,7 @@ PSP_HEAP_SIZE_KB(-7168);
  * till XMB – så att PSP:n aldrig fastnar i en start som inte fungerar. */
 #define START_MARK s_start_mark
 #define START_OK_AFTER 5.0f /* sekunder i menyn innan starten räknas som klar */
+#define SHORTCUT_RESET_COMBO (PSP_CTRL_LTRIGGER | PSP_CTRL_SELECT)
 
 static volatile int s_running = 1;
 static int s_safe;     /* felsäker start: ingen startskärm, musik eller UMD, cachen tömd */
@@ -633,12 +634,21 @@ int main(int argc, char *argv[])
 
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
+    SceCtrlData startup_pad;
+    memset(&startup_pad, 0, sizeof(startup_pad));
+    sceCtrlPeekBufferPositive(&startup_pad, 1);
+    int shortcuts_reset = (startup_pad.Buttons & SHORTCUT_RESET_COMBO) == SHORTCUT_RESET_COMBO;
+    if (shortcuts_reset)
+        config_reset_shortcuts(DATA_DIR);
 
     EntryList list = { 0 };
     Ui ui;
     app_start(&list, &ui, !take_ingame_mark()); /* ingen startskärm efter ett spel */
     if (s_safe) {
         ui_toast(&ui, L(S_SAFE_START));
+        sound_play(SND_MSG_TOAST);
+    } else if (shortcuts_reset) {
+        ui_toast(&ui, L(S_SHORTCUTS_RESET));
         sound_play(SND_MSG_TOAST);
     }
 #ifdef PSP5_TEST
@@ -650,7 +660,7 @@ int main(int argc, char *argv[])
     int in_info = 0; /* the Game / App Information screen is open */
     int in_savedata = 0; /* the Saved Data Manager screen is open */
     unsigned char hide_dupes = 0, all_games = 0; /* hur flikarna byggdes när inställningarna öppnades */
-    u32 old = 0;
+    u32 old = shortcuts_reset ? ~0u : 0;
     float up = 0; /* sekunder i menyn – för startskyddet */
     float idle = 0; /* sekunder utan knapptryck – för skärm av och viloläge */
     int dark = 0;   /* skärmen är släckt: 1 = av (ARK), 2 = bara svart bild */

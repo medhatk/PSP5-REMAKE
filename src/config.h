@@ -60,5 +60,7 @@ extern char g_wallpaper[192];
 
 void config_load(const char *data_dir);
 void config_save(const char *data_dir);
+int config_has_cc_shortcut(unsigned char control_center, unsigned char btn_triangle);
+void config_reset_shortcuts(const char *data_dir);
 
 #endif

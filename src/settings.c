@@ -854,18 +854,24 @@ int settings_update(const UiInput *in, float dt)
         }
         if (change) {
             int nv = (*it->value + change + it->nopts) % it->nopts;
-            if (it->set)
-                it->set(nv);
-            else
-                *it->value = nv;
-            mark_dirty(it);
-            if (it->value != &s_volume)
-                sound_play(change > 0 ? SND_SLIDER_UP : SND_SLIDER_DN);
-            if (it->value == &g_lang_setting) {
-                lang_apply();
-                if (lang_needs_cjk())
-                    font_ensure_cjk();
-                build(1);
+            if (it->value == &g_btn_triangle && !config_has_cc_shortcut(g_control_center, (unsigned char)nv)) {
+                snprintf(S.toast, sizeof(S.toast), "%s", L(S_KEEP_CC_SHORTCUT));
+                S.toast_time = 2.4f;
+                sound_play(SND_ERROR);
+            } else {
+                if (it->set)
+                    it->set(nv);
+                else
+                    *it->value = nv;
+                mark_dirty(it);
+                if (it->value != &s_volume)
+                    sound_play(change > 0 ? SND_SLIDER_UP : SND_SLIDER_DN);
+                if (it->value == &g_lang_setting) {
+                    lang_apply();
+                    if (lang_needs_cjk())
+                        font_ensure_cjk();
+                    build(1);
+                }
             }
         } else if ((p & ok_btn) && it->type == IT_THEME) {
             if (g_theme != it->action) {
@@ -879,6 +885,11 @@ int settings_update(const UiInput *in, float dt)
             if (is_media_sec && *it->value && media_on <= 1) {
                 snprintf(S.toast, sizeof(S.toast), "%s", L(S_KEEP_ONE_MEDIA));
                 S.toast_time = 2.0f;
+                sound_play(SND_ERROR);
+            } else if (it->value == &g_control_center && *it->value &&
+                       !config_has_cc_shortcut(0, g_btn_triangle)) {
+                snprintf(S.toast, sizeof(S.toast), "%s", L(S_KEEP_CC_SHORTCUT));
+                S.toast_time = 2.4f;
                 sound_play(SND_ERROR);
             } else {
                 *it->value = !*it->value;

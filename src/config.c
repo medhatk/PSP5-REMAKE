@@ -33,6 +33,20 @@ unsigned char g_btn_start;    /* 0 = Quick Settings (default), 1 = Launch, 2 = O
 unsigned char g_btn_select;   /* 0 = Categories (default), 1 = Music */
 char g_wallpaper[192];
 
+int config_has_cc_shortcut(unsigned char control_center, unsigned char btn_triangle)
+{
+    return control_center != 0 || btn_triangle == 1;
+}
+
+void config_reset_shortcuts(const char *data_dir)
+{
+    g_control_center = 1;
+    g_btn_triangle = 0;
+    g_btn_start = 0;
+    g_btn_select = 0;
+    config_save(data_dir);
+}
+
 void config_load(const char *data_dir)
 {
     char path[200], buf[1024] = "";
@@ -114,10 +128,16 @@ void config_load(const char *data_dir)
         }
     }
     lang_apply();
+    if (!config_has_cc_shortcut(g_control_center, g_btn_triangle)) {
+        g_control_center = 1;
+        config_save(data_dir);
+    }
 }
 
 void config_save(const char *data_dir)
 {
+    if (!config_has_cc_shortcut(g_control_center, g_btn_triangle))
+        g_control_center = 1;
     char path[200], buf[1024];
     snprintf(path, sizeof(path), "%s/psp5.cfg", data_dir);
     int n = snprintf(buf, sizeof(buf),
