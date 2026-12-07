@@ -303,8 +303,22 @@ static void copy_text(Rd *fd, u32 pos, u32 len, char *out, int size)
         memmove(out, out + lead, n - lead + 1);
 }
 
+static u16 parse_year(const char *s)
+{
+    while (*s == ' ')
+        s++;
+    if (s[0] >= '0' && s[0] <= '9' && s[1] >= '0' && s[1] <= '9' &&
+        s[2] >= '0' && s[2] <= '9' && s[3] >= '0' && s[3] <= '9') {
+        int y = (s[0] - '0') * 1000 + (s[1] - '0') * 100 + (s[2] - '0') * 10 + (s[3] - '0');
+        if (y >= 1000 && y <= 9999)
+            return (u16)y;
+    }
+    return 0;
+}
+
 static int read_tags(Rd *fd, u32 file_size, char *title, int title_size, char *artist, int artist_size,
-                     char *album, int album_size, int *trackno)
+                     char *album_artist, int album_artist_size, char *album, int album_size,
+                     u16 *trackno, u16 *year)
 {
     Box moov, mdia, stbl, ilst, it;
     M4a m;
@@ -314,7 +328,6 @@ static int read_tags(Rd *fd, u32 file_size, char *title, int title_size, char *a
         return 0;
     if (!find_ilst(fd, &moov, &ilst))
         return 1;
-    char album_artist[64] = "";
     for (u32 pos = ilst.body; box_at(fd, pos, ilst.end, &it); pos = it.end) {
         u32 dp, dl;
         if (item_data(fd, &it, &dp, &dl) < 0)
@@ -327,15 +340,23 @@ static int read_tags(Rd *fd, u32 file_size, char *title, int title_size, char *a
             copy_text(fd, dp, dl, artist, artist_size);
             break;
         case FOURCC('a', 'A', 'R', 'T'):
-            copy_text(fd, dp, dl, album_artist, sizeof(album_artist));
+            copy_text(fd, dp, dl, album_artist, album_artist_size);
             break;
         case FOURCC(0xA9, 'a', 'l', 'b'):
             copy_text(fd, dp, dl, album, album_size);
             break;
+        case FOURCC(0xA9, 'd', 'a', 'y'): {
+            char ybuf[32];
+            copy_text(fd, dp, dl, ybuf, sizeof(ybuf));
+            u16 y = parse_year(ybuf);
+            if (y)
+                *year = y;
+            break;
+        }
         case FOURCC('t', 'r', 'k', 'n'): { /* 2 reserverade, spår, antal */
             unsigned char t[4];
             if (dl >= 4 && read_at(fd, dp, t, 4))
-                *trackno = t[2] << 8 | t[3];
+                *trackno = (u16)(t[2] << 8 | t[3]);
             break;
         }
         }
@@ -346,11 +367,13 @@ static int read_tags(Rd *fd, u32 file_size, char *title, int title_size, char *a
 }
 
 int m4a_read_tags(SceUID file, u32 file_size, char *title, int title_size, char *artist, int artist_size,
-                  char *album, int album_size, int *trackno)
+                  char *album_artist, int album_artist_size, char *album, int album_size,
+                  u16 *trackno, u16 *year)
 {
     Rd rd;
     rd_init(&rd, file);
-    int r = read_tags(&rd, file_size, title, title_size, artist, artist_size, album, album_size, trackno);
+    int r = read_tags(&rd, file_size, title, title_size, artist, artist_size, album_artist, album_artist_size,
+                      album, album_size, trackno, year);
     rd_free(&rd);
     return r;
 }

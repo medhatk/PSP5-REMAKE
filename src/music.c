@@ -41,7 +41,6 @@
 
 typedef struct {
     Track t;
-    int trackno; /* från TRCK, för ordningen inom ett album */
 } Item;
 
 static Item *volatile s_items;  /* publicerad lista – byts bara när tråden inte spelar */
@@ -236,7 +235,20 @@ static u32 id3v2_size(SceUID fd)
     return 10 + syncsafe(h + 6) + ((h[5] & 0x10) ? 10 : 0);
 }
 
-/* Läser titel, artist, album och spårnummer ur ID3v2 (v2.2–v2.4) och ID3v1. */
+static u16 parse_year(const char *s)
+{
+    while (*s == ' ')
+        s++;
+    if (s[0] >= '0' && s[0] <= '9' && s[1] >= '0' && s[1] <= '9' &&
+        s[2] >= '0' && s[2] <= '9' && s[3] >= '0' && s[3] <= '9') {
+        int y = (s[0] - '0') * 1000 + (s[1] - '0') * 100 + (s[2] - '0') * 10 + (s[3] - '0');
+        if (y >= 1000 && y <= 9999)
+            return (u16)y;
+    }
+    return 0;
+}
+
+/* Läser titel, artist, albumartist, album, år och spårnummer ur ID3v2 (v2.2–v2.4) och ID3v1. */
 static void read_tags(SceUID fd, u32 file_size, Item *it, unsigned char *buf)
 {
     unsigned char h[10];
@@ -274,19 +286,39 @@ static void read_tags(SceUID fd, u32 file_size, Item *it, unsigned char *buf)
                     id3_text(d, fsize, it->t.title, sizeof(it->t.title));
                 else if (!memcmp(f, ver == 2 ? "TP1" : "TPE1", idlen))
                     id3_text(d, fsize, it->t.artist, sizeof(it->t.artist));
+                else if (!memcmp(f, ver == 2 ? "TP2" : "TPE2", idlen))
+                    id3_text(d, fsize, it->t.album_artist, sizeof(it->t.album_artist));
                 else if (!memcmp(f, ver == 2 ? "TAL" : "TALB", idlen))
                     id3_text(d, fsize, it->t.album, sizeof(it->t.album));
                 else if (!memcmp(f, ver == 2 ? "TRK" : "TRCK", idlen)) {
                     char num[16];
                     id3_text(d, fsize, num, sizeof(num));
-                    it->trackno = atoi(num);
+                    int tn = atoi(num);
+                    if (tn > 0 && tn <= 65535)
+                        it->t.trackno = (u16)tn;
+                } else if (!memcmp(f, ver == 2 ? "TYE" : "TYER", idlen) ||
+                           (ver == 4 && !memcmp(f, "TDRC", 4))) {
+                    char ybuf[16];
+                    id3_text(d, fsize, ybuf, sizeof(ybuf));
+                    u16 y = parse_year(ybuf);
+                    if (y)
+                        it->t.year = y;
+                } else if (!it->t.year &&
+                           ((ver == 2 && !memcmp(f, "TOR", 3)) ||
+                            (ver == 3 && !memcmp(f, "TORY", 4)) ||
+                            (ver == 4 && (!memcmp(f, "TDRL", 4) || !memcmp(f, "TDOR", 4))))) {
+                    char ybuf[16];
+                    id3_text(d, fsize, ybuf, sizeof(ybuf));
+                    u16 y = parse_year(ybuf);
+                    if (y)
+                        it->t.year = y;
                 }
                 pos += hdr + fsize;
             }
         }
     }
     /* ID3v1 sist i filen, om något fortfarande saknas */
-    if ((!it->t.title[0] || !it->t.artist[0] || !it->t.album[0]) && file_size > 128 + 10) {
+    if ((!it->t.title[0] || !it->t.artist[0] || !it->t.album[0] || !it->t.year) && file_size > 128 + 10) {
         unsigned char v1[128];
         sceIoLseek32(fd, file_size - 128, PSP_SEEK_SET);
         if (sceIoRead(fd, v1, 128) == 128 && !memcmp(v1, "TAG", 3)) {
@@ -300,8 +332,14 @@ static void read_tags(SceUID fd, u32 file_size, Item *it, unsigned char *buf)
                 memcpy(tmp + 1, v1 + 3 + k * 30, 30);
                 id3_text(tmp, 31, fields[k], sizes[k]);
             }
-            if (!it->trackno && v1[125] == 0 && v1[126])
-                it->trackno = v1[126];
+            if (!it->t.year) {
+                char ybuf[5];
+                memcpy(ybuf, v1 + 93, 4);
+                ybuf[4] = 0;
+                it->t.year = parse_year(ybuf);
+            }
+            if (!it->t.trackno && v1[125] == 0 && v1[126])
+                it->t.trackno = v1[126];
         }
     }
 }
@@ -441,7 +479,8 @@ static void add_track(const char *path, const char *name, const char *folder, un
         int ok = 1;
         if (has_m4a_ext(name)) /* bara AAC – ALAC m.fl. kan PSP:n inte spela */
             ok = m4a_read_tags(fd, size, it->t.title, sizeof(it->t.title), it->t.artist, sizeof(it->t.artist),
-                               it->t.album, sizeof(it->t.album), &it->trackno);
+                               it->t.album_artist, sizeof(it->t.album_artist), it->t.album, sizeof(it->t.album),
+                               &it->t.trackno, &it->t.year);
         else
             read_tags(fd, size, it, buf);
         sceIoClose(fd);
@@ -503,7 +542,7 @@ static int cmp_items(const void *a, const void *b)
     const Item *x = a, *y = b;
     int c = cmp_text(x->t.artist, y->t.artist);
     if (!c) c = cmp_text(x->t.album, y->t.album);
-    if (!c && x->trackno != y->trackno) c = x->trackno - y->trackno;
+    if (!c && x->t.trackno != y->t.trackno) c = (int)x->t.trackno - (int)y->t.trackno;
     if (!c) c = cmp_text(x->t.title, y->t.title);
     if (!c) c = strcmp(x->t.path, y->t.path);
     return c;
@@ -552,7 +591,8 @@ static void scan_library(void)
     int cjk = 0;
     for (int i = 0; i < s_scan_count && !cjk; i++)
         cjk = needs_cjk(s_scan_items[i].t.title) || needs_cjk(s_scan_items[i].t.artist)
-           || needs_cjk(s_scan_items[i].t.album) || needs_cjk(s_scan_items[i].t.path);
+           || needs_cjk(s_scan_items[i].t.album_artist) || needs_cjk(s_scan_items[i].t.album)
+           || needs_cjk(s_scan_items[i].t.path);
     s_cjk = cjk;
     s_items = s_scan_items; /* pekaren före antalet – UI:t läser antalet först */
     s_count = s_scan_count;

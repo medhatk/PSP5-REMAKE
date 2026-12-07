@@ -1398,10 +1398,18 @@ static void update_cover(Ui *ui, float dt)
         ui->cover_fade = clampf(ui->cover_fade + dt * (g_reduce_motion ? 14.0f : 4.0f), 0, 1);
 }
 
-/* Music grouping: Albums (merges multi-artist compilations) or Folders (XMB-style relative paths under MUSIC/).
+/* Music grouping: Albums (merges multi-artist compilations), Folders (XMB-style relative paths under MUSIC/),
+ * Artists (artist -> albums by release year -> songs by track number), and Album Artists (same, falling back to artist).
  * s_grp_tracks holds canonical track indices grouped into contiguous slices [s_grp_first[k-1], s_grp_first[k]). */
-enum { MUSIC_GRP_ALBUMS = 0, MUSIC_GRP_FOLDERS = 1 };
+enum {
+    MUSIC_GRP_ALBUMS = 0,
+    MUSIC_GRP_FOLDERS = 1,
+    MUSIC_GRP_ARTISTS = 2,
+    MUSIC_GRP_ALBUM_ARTISTS = 3,
+    MUSIC_GRP_COUNT = 4
+};
 #define MAX_ALBUMS 300
+#define MAX_ARTIST_ALBUMS 250
 #define MAX_MUSIC_TRACKS 1000
 
 typedef struct {
@@ -1416,10 +1424,44 @@ typedef struct {
     int multi_artist;
 } MusicGroup;
 
+typedef struct {
+    const char *key; /* "" for Unknown Album, otherwise points to Track.album for the active music generation */
+    char title[64];
+    char sub[48];
+    u16 year;
+    int head;
+    int tail;
+    int count;
+    int first;
+    int rep_track;
+} ArtistAlbum;
+
 static MusicGroup s_groups[MAX_ALBUMS];
 static int s_grp_tracks[MAX_MUSIC_TRACKS], s_grp_next[MAX_MUSIC_TRACKS], s_track_grp[MAX_MUSIC_TRACKS];
 static int s_grp_first[MAX_ALBUMS + 1], s_ngrp, s_grp_gen = -1, s_grp_count = -1, s_grp_mode = -1;
 static const char *s_grp_lang_music, *s_grp_lang_artist, *s_grp_lang_various, *s_grp_lang_tracks;
+
+/* Cached per-artist album list for Artists / Album Artists drill-down (built once on selection). */
+static ArtistAlbum s_art_albums[MAX_ARTIST_ALBUMS];
+static int s_art_tracks[MAX_MUSIC_TRACKS];
+static u8 s_art_track_alb[MAX_MUSIC_TRACKS];
+static int s_nart_alb, s_art_track_count, s_art_gen = -1, s_art_mode = -1, s_art_idx = -1;
+static const char *s_art_lang_unk_alb, *s_art_lang_tracks;
+
+static int music_is_artist_mode(int mode)
+{
+    return mode == MUSIC_GRP_ARTISTS || mode == MUSIC_GRP_ALBUM_ARTISTS;
+}
+
+static StrId music_group_label(int mode)
+{
+    switch (mode) {
+    case MUSIC_GRP_FOLDERS:       return S_FOLDERS;
+    case MUSIC_GRP_ARTISTS:       return S_ARTISTS;
+    case MUSIC_GRP_ALBUM_ARTISTS: return S_ALBUM_ARTISTS;
+    default:                      return S_ALBUMS;
+    }
+}
 
 static const char *find_music_root(const char *path)
 {
@@ -1487,6 +1529,35 @@ static int cmp_folder_track(const void *a, const void *b)
     return c ? c : (ia - ib);
 }
 
+static int cmp_artist_album(const void *a, const void *b)
+{
+    const ArtistAlbum *x = a, *y = b;
+    /* Keep Unknown Album last */
+    if (!x->key[0] || !y->key[0])
+        return !x->key[0] - !y->key[0];
+    /* Oldest release year first, albums with no year last */
+    if ((x->year == 0) != (y->year == 0))
+        return x->year == 0 ? 1 : -1;
+    if (x->year != y->year)
+        return (int)x->year - (int)y->year;
+    return cmp_music_text(x->title, y->title);
+}
+
+static int cmp_album_track(const void *a, const void *b)
+{
+    int ia = *(const int *)a, ib = *(const int *)b;
+    const Track *ta = music_track(ia), *tb = music_track(ib);
+    if (!ta || !tb)
+        return ia - ib;
+    /* Track number ascending, missing track number last, then by title */
+    if ((ta->trackno == 0) != (tb->trackno == 0))
+        return ta->trackno == 0 ? 1 : -1;
+    if (ta->trackno != tb->trackno)
+        return (int)ta->trackno - (int)tb->trackno;
+    int c = cmp_music_text(ta->title, tb->title);
+    return c ? c : strcasecmp(ta->path, tb->path);
+}
+
 static void ensure_music_groups(int mode)
 {
     int n = music_count();
@@ -1505,6 +1576,9 @@ static void ensure_music_groups(int mode)
     s_grp_lang_various = L(S_VARIOUS_ARTISTS);
     s_grp_lang_tracks = L(S_TRACKS);
     s_ngrp = 0;
+    s_art_idx = -1;
+    s_nart_alb = 0;
+    s_art_track_count = 0;
     for (int i = 0; i < n; i++) {
         s_grp_next[i] = -1;
         s_track_grp[i] = 0;
@@ -1517,6 +1591,10 @@ static void ensure_music_groups(int mode)
         char key[96];
         if (mode == MUSIC_GRP_FOLDERS)
             track_rel_folder(t->path, key, sizeof(key));
+        else if (mode == MUSIC_GRP_ARTISTS)
+            snprintf(key, sizeof(key), "%s", t->artist);
+        else if (mode == MUSIC_GRP_ALBUM_ARTISTS)
+            snprintf(key, sizeof(key), "%s", t->album_artist[0] ? t->album_artist : t->artist);
         else
             snprintf(key, sizeof(key), "%s", t->album);
 
@@ -1541,6 +1619,8 @@ static void ensure_music_groups(int mode)
                     const char *leaf = strrchr(key, '/');
                     snprintf(mg->title, sizeof(mg->title), "%s", leaf ? leaf + 1 : key);
                 }
+            } else if (music_is_artist_mode(mode)) {
+                snprintf(mg->title, sizeof(mg->title), "%s", key[0] ? key : L(S_UNKNOWN_ARTIST));
             } else {
                 snprintf(mg->title, sizeof(mg->title), "%s", key[0] ? key : L(S_TAB_MUSIC));
             }
@@ -1586,6 +1666,8 @@ static void ensure_music_groups(int mode)
             } else {
                 snprintf(mg->sub, sizeof(mg->sub), "%d %s", mg->count, L(S_TRACKS));
             }
+        } else if (music_is_artist_mode(mode)) {
+            snprintf(mg->sub, sizeof(mg->sub), "%d %s", mg->count, L(S_TRACKS));
         } else {
             const char *art = mg->multi_artist ? L(S_VARIOUS_ARTISTS)
                             : (mg->artist[0] ? mg->artist : L(S_UNKNOWN_ARTIST));
@@ -1595,9 +1677,102 @@ static void ensure_music_groups(int mode)
     s_grp_first[s_ngrp] = pos;
 }
 
+static void ensure_artist_albums(int mode, int artist_idx)
+{
+    ensure_music_groups(mode);
+    if (!music_is_artist_mode(mode) || artist_idx < 1 || artist_idx > s_ngrp) {
+        s_nart_alb = 0;
+        s_art_track_count = 0;
+        s_art_idx = -1;
+        return;
+    }
+    if (s_art_gen == s_grp_gen && s_art_mode == mode && s_art_idx == artist_idx
+        && s_art_lang_unk_alb == L(S_UNKNOWN_ALBUM) && s_art_lang_tracks == L(S_TRACKS))
+        return;
+
+    s_art_gen = s_grp_gen;
+    s_art_mode = mode;
+    s_art_idx = artist_idx;
+    s_art_lang_unk_alb = L(S_UNKNOWN_ALBUM);
+    s_art_lang_tracks = L(S_TRACKS);
+    s_nart_alb = 0;
+    s_art_track_count = 0;
+    memset(s_art_track_alb, 0, sizeof(s_art_track_alb));
+
+    int lo = s_grp_first[artist_idx - 1];
+    int hi = s_grp_first[artist_idx];
+    for (int p = lo; p < hi; p++) {
+        int tidx = s_grp_tracks[p];
+        const Track *t = music_track(tidx);
+        if (!t || tidx < 0 || tidx >= MAX_MUSIC_TRACKS)
+            continue;
+        s_grp_next[tidx] = -1; /* reuse scratch next links (free after ensure_music_groups) */
+        const char *akey = t->has_album_tag ? t->album : "";
+        int a = -1;
+        for (int k = 0; k < s_nart_alb; k++) {
+            if (!strcasecmp(s_art_albums[k].key, akey)) {
+                a = k;
+                break;
+            }
+        }
+        if (a < 0) {
+            if (s_nart_alb >= MAX_ARTIST_ALBUMS)
+                continue;
+            a = s_nart_alb++;
+            ArtistAlbum *alb = &s_art_albums[a];
+            memset(alb, 0, sizeof(*alb));
+            alb->key = akey;
+            snprintf(alb->title, sizeof(alb->title), "%s", akey[0] ? akey : L(S_UNKNOWN_ALBUM));
+            alb->year = t->year;
+            alb->head = alb->tail = tidx;
+            alb->count = 1;
+        } else {
+            ArtistAlbum *alb = &s_art_albums[a];
+            s_grp_next[alb->tail] = tidx;
+            alb->tail = tidx;
+            alb->count++;
+            if (t->year && (!alb->year || t->year < alb->year))
+                alb->year = t->year;
+        }
+    }
+
+    if (s_nart_alb > 1)
+        qsort(s_art_albums, s_nart_alb, sizeof(ArtistAlbum), cmp_artist_album);
+
+    int pos = 0;
+    for (int a = 0; a < s_nart_alb; a++) {
+        ArtistAlbum *alb = &s_art_albums[a];
+        alb->first = pos;
+        for (int idx = alb->head; idx >= 0 && pos < MAX_MUSIC_TRACKS; idx = s_grp_next[idx])
+            s_art_tracks[pos++] = idx;
+        int cnt = pos - alb->first;
+        alb->count = cnt;
+        if (cnt > 1)
+            qsort(&s_art_tracks[alb->first], cnt, sizeof(int), cmp_album_track);
+        alb->rep_track = cnt > 0 ? s_art_tracks[alb->first] : 0;
+        for (int p = alb->first; p < pos; p++)
+            s_art_track_alb[s_art_tracks[p]] = (u8)(a + 1);
+        if (alb->year > 0)
+            snprintf(alb->sub, sizeof(alb->sub), "%u · %d", (unsigned)alb->year, alb->count);
+        else
+            snprintf(alb->sub, sizeof(alb->sub), "%d %s", alb->count, L(S_TRACKS));
+    }
+    s_art_track_count = pos;
+}
+
 static int music_view_count(const Ui *ui)
 {
     ensure_music_groups(ui->music_group);
+    if (music_is_artist_mode(ui->music_group)) {
+        if (ui->music_artist >= 1 && ui->music_artist <= s_ngrp) {
+            ensure_artist_albums(ui->music_group, ui->music_artist);
+            int k = ui->music_album;
+            if (k >= 1 && k <= s_nart_alb)
+                return s_art_albums[k - 1].count;
+            return s_art_track_count;
+        }
+        return music_count();
+    }
     int k = ui->music_album;
     if (k >= 1 && k <= s_ngrp)
         return s_grp_first[k] - s_grp_first[k - 1];
@@ -1606,6 +1781,22 @@ static int music_view_count(const Ui *ui)
 
 static int music_view_track(const Ui *ui, int pos)
 {
+    if (music_is_artist_mode(ui->music_group)) {
+        if (ui->music_artist >= 1 && ui->music_artist <= s_ngrp) {
+            ensure_artist_albums(ui->music_group, ui->music_artist);
+            int k = ui->music_album;
+            if (k >= 1 && k <= s_nart_alb) {
+                const ArtistAlbum *alb = &s_art_albums[k - 1];
+                if (pos >= 0 && pos < alb->count)
+                    return s_art_tracks[alb->first + pos];
+                return -1;
+            }
+            if (pos >= 0 && pos < s_art_track_count)
+                return s_art_tracks[pos];
+            return -1;
+        }
+        return pos >= 0 && pos < music_count() ? pos : -1;
+    }
     int k = ui->music_album;
     if (k >= 1 && k <= s_ngrp) {
         int lo = s_grp_first[k - 1];
@@ -1617,33 +1808,62 @@ static int music_view_track(const Ui *ui, int pos)
     return pos >= 0 && pos < music_count() ? pos : -1;
 }
 
-static void music_sync_grid_scroll(Ui *ui)
+static void music_sync_scroll(int sel, int total, int *target)
 {
-    int row = ui->album_sel / MGRID_COLS;
-    int max_row = (s_ngrp + 1 - 1) / MGRID_COLS;
-    if (row < ui->album_target)
-        ui->album_target = row;
-    if (row > ui->album_target + MGRID_VIS_ROWS - 1)
-        ui->album_target = row - (MGRID_VIS_ROWS - 1);
+    int row = sel / MGRID_COLS;
+    int max_row = total > 0 ? (total - 1) / MGRID_COLS : 0;
+    if (row < *target)
+        *target = row;
+    if (row > *target + MGRID_VIS_ROWS - 1)
+        *target = row - (MGRID_VIS_ROWS - 1);
     int max_top = max_row - (MGRID_VIS_ROWS - 1);
     if (max_top < 0)
         max_top = 0;
-    if (ui->album_target > max_top)
-        ui->album_target = max_top;
-    if (ui->album_target < 0)
-        ui->album_target = 0;
+    if (*target > max_top)
+        *target = max_top;
+    if (*target < 0)
+        *target = 0;
 }
 
-/* Musikfliken: Rutnät med album/mappar (standard) + låtlista med omslag.
- * SELECT växlar mellan Albums och Folders, △ växlar vy, □ blandar, × öppnar/spelar. */
+static void music_sync_grid_scroll(Ui *ui)
+{
+    if (music_is_artist_mode(ui->music_group)) {
+        music_sync_scroll(ui->artist_sel, s_ngrp, &ui->artist_target);
+        if (ui->music_artist >= 1)
+            music_sync_scroll(ui->album_sel, s_nart_alb, &ui->album_target);
+    } else {
+        music_sync_scroll(ui->album_sel, s_ngrp + 1, &ui->album_target);
+    }
+}
+
+/* Musikfliken: Rutnät med album/mappar/artister (standard) + låtlista med omslag.
+ * SELECT växlar mellan Albums, Folders, Artists och Album Artists, △ växlar vy, □ blandar, × öppnar/spelar. */
 static void update_music(Ui *ui, const UiInput *in, float dt)
 {
     int n = music_count();
     ensure_music_groups(ui->music_group);
-    if (ui->music_album > s_ngrp)
-        ui->music_album = 0;
-    if (ui->album_sel > s_ngrp)
-        ui->album_sel = 0;
+    if (music_is_artist_mode(ui->music_group)) {
+        if (ui->music_artist > s_ngrp)
+            ui->music_artist = 0;
+        if (ui->artist_sel < 0 || ui->artist_sel >= s_ngrp)
+            ui->artist_sel = 0;
+        if (ui->music_artist >= 1) {
+            ensure_artist_albums(ui->music_group, ui->music_artist);
+            if (ui->music_album > s_nart_alb)
+                ui->music_album = 0;
+            if (ui->album_sel < 0 || ui->album_sel >= s_nart_alb)
+                ui->album_sel = 0;
+        } else {
+            ui->music_album = 0;
+            ui->album_sel = 0;
+        }
+    } else {
+        ui->music_artist = 0;
+        if (ui->music_album > s_ngrp)
+            ui->music_album = 0;
+        if (ui->album_sel > s_ngrp)
+            ui->album_sel = 0;
+    }
     int vcount = music_view_count(ui);
     if (ui->music_sel < 0 || ui->music_sel >= vcount)
         ui->music_sel = 0;
@@ -1666,11 +1886,13 @@ static void update_music(Ui *ui, const UiInput *in, float dt)
             return;
         }
     } else if (ui->music_view) {
-        int total = s_ngrp + 1;
+        int artist_lvl0 = music_is_artist_mode(ui->music_group) && ui->music_artist == 0;
+        int total = artist_lvl0 ? s_ngrp : (music_is_artist_mode(ui->music_group) ? s_nart_alb : s_ngrp + 1);
+        int *gsel = artist_lvl0 ? &ui->artist_sel : &ui->album_sel;
         int move = step_input(ui, in, dt, 1);
         if (move && total > 0) {
-            int col = ui->album_sel % MGRID_COLS;
-            if (move == 1 && n > 0 && (col == MGRID_COLS - 1 || ui->album_sel == total - 1)) {
+            int col = *gsel % MGRID_COLS;
+            if (move == 1 && n > 0 && (col == MGRID_COLS - 1 || *gsel == total - 1)) {
                 if (ui->repeat_held == 0.0f) {
                     ui->music_panel_focus = 1;
                     ui->music_panel_guard = 1;
@@ -1678,19 +1900,19 @@ static void update_music(Ui *ui, const UiInput *in, float dt)
                     sound_play(SND_MOVE);
                 }
             } else {
-                int next = ui->album_sel;
+                int next = *gsel;
                 if (move == -1 || move == 1) {
-                    next = step_wrap(ui, ui->album_sel, move, total);
+                    next = step_wrap(ui, *gsel, move, total);
                 } else {
-                    int cand = ui->album_sel + (move < 0 ? -MGRID_COLS : MGRID_COLS);
+                    int cand = *gsel + (move < 0 ? -MGRID_COLS : MGRID_COLS);
                     if (cand >= 0 && cand < total) {
                         next = cand;
-                    } else if (move > 0 && ui->album_sel / MGRID_COLS < (total - 1) / MGRID_COLS) {
+                    } else if (move > 0 && *gsel / MGRID_COLS < (total - 1) / MGRID_COLS) {
                         next = total - 1;
                     }
                 }
-                if (next != ui->album_sel) {
-                    ui->album_sel = next;
+                if (next != *gsel) {
+                    *gsel = next;
                     sound_play(SND_MOVE);
                 }
             }
@@ -1724,9 +1946,20 @@ static void update_music(Ui *ui, const UiInput *in, float dt)
         if (ui->music_panel_focus) {
             ui->music_panel_focus = 0;
             ui->seek_dir = ui->seeking = 0;
-        } else if (!ui->music_view) { /* låtlistan → album/mapprutnät */
+        } else if (!ui->music_view) { /* låtlistan → album/mapp/artistrutnät */
             ui->music_view = 1;
-            ui->album_sel = ui->music_album;
+            if (music_is_artist_mode(ui->music_group)) {
+                if (ui->music_artist >= 1 && ui->music_album >= 1 && ui->music_album <= s_nart_alb)
+                    ui->album_sel = ui->music_album - 1;
+            } else {
+                ui->album_sel = ui->music_album;
+            }
+            ui->seek_dir = ui->seeking = 0;
+            music_sync_grid_scroll(ui);
+        } else if (music_is_artist_mode(ui->music_group) && ui->music_artist >= 1) { /* artistens album → artister */
+            ui->artist_sel = ui->music_artist - 1;
+            ui->music_artist = 0;
+            ui->music_album = 0;
             ui->seek_dir = ui->seeking = 0;
             music_sync_grid_scroll(ui);
         } else {
@@ -1739,8 +1972,11 @@ static void update_music(Ui *ui, const UiInput *in, float dt)
         return;
 
     if (!ui->music_panel_focus && (in->pressed & PSP_CTRL_SELECT)) {
-        ui->music_group ^= 1;
+        ui->music_group = (ui->music_group + 1) % MUSIC_GRP_COUNT;
         ensure_music_groups(ui->music_group);
+        ui->music_artist = 0;
+        ui->artist_sel = ui->artist_target = 0;
+        ui->artist_scroll = 0.0f;
         ui->music_album = 0;
         ui->album_sel = ui->album_target = 0;
         ui->album_scroll = 0.0f;
@@ -1763,13 +1999,22 @@ static void update_music(Ui *ui, const UiInput *in, float dt)
         } else {
             ui->music_view ^= 1;
             if (ui->music_view) {
-                ui->album_sel = ui->music_album;
+                if (music_is_artist_mode(ui->music_group)) {
+                    if (ui->music_artist >= 1 && ui->music_album >= 1 && ui->music_album <= s_nart_alb)
+                        ui->album_sel = ui->music_album - 1;
+                } else {
+                    ui->album_sel = ui->music_album;
+                }
                 ui->seek_dir = ui->seeking = 0;
                 music_sync_grid_scroll(ui);
             } else {
+                if (music_is_artist_mode(ui->music_group))
+                    ui->music_album = 0;
                 vcount = music_view_count(ui);
                 if (ui->music_sel >= vcount)
                     ui->music_sel = 0;
+                ui->music_target = 0;
+                ui->music_scroll = 0.0f;
             }
             sound_play(ui->music_view ? SND_OPEN : SND_CLOSE);
         }
@@ -1835,12 +2080,31 @@ static void update_music(Ui *ui, const UiInput *in, float dt)
                     sound_play(SND_MUSIC_ACT);
                 }
             }
-        } else if (ui->music_view) { /* öppnar valt album/mapp (0 = alla låtar) */
-            ui->music_album = ui->album_sel;
-            ui->music_view = 0;
-            ui->music_sel = ui->music_target = 0;
-            ui->music_scroll = 0;
-            sound_play(SND_SELECT);
+        } else if (ui->music_view) {
+            if (music_is_artist_mode(ui->music_group)) {
+                if (ui->music_artist == 0) {
+                    if (s_ngrp > 0) {
+                        ui->music_artist = ui->artist_sel + 1;
+                        ensure_artist_albums(ui->music_group, ui->music_artist);
+                        ui->music_album = 0;
+                        ui->album_sel = ui->album_target = 0;
+                        ui->album_scroll = 0.0f;
+                        sound_play(SND_SELECT);
+                    }
+                } else if (s_nart_alb > 0) {
+                    ui->music_album = ui->album_sel + 1;
+                    ui->music_view = 0;
+                    ui->music_sel = ui->music_target = 0;
+                    ui->music_scroll = 0;
+                    sound_play(SND_SELECT);
+                }
+            } else { /* öppnar valt album/mapp (0 = alla låtar) */
+                ui->music_album = ui->album_sel;
+                ui->music_view = 0;
+                ui->music_sel = ui->music_target = 0;
+                ui->music_scroll = 0;
+                sound_play(SND_SELECT);
+            }
         } else {
             int tidx = music_view_track(ui, ui->music_sel);
             if (tidx >= 0) {
@@ -1863,7 +2127,13 @@ static void update_music(Ui *ui, const UiInput *in, float dt)
     ui->music_scroll = approach(ui->music_scroll, ui->music_target, 14.0f, dt);
 
     music_sync_grid_scroll(ui);
-    ui->album_scroll = approach(ui->album_scroll, ui->album_target, 14.0f, dt);
+    if (music_is_artist_mode(ui->music_group)) {
+        ui->artist_scroll = approach(ui->artist_scroll, ui->artist_target, 14.0f, dt);
+        if (ui->music_artist >= 1)
+            ui->album_scroll = approach(ui->album_scroll, ui->album_target, 14.0f, dt);
+    } else {
+        ui->album_scroll = approach(ui->album_scroll, ui->album_target, 14.0f, dt);
+    }
 }
 
 /* --- bildfliken (TAB_PICTURES) --- */
@@ -4871,6 +5141,13 @@ static void draw_folder_glyph(float cx, float cy, float size, u32 color)
     gfx_round_rect(x, y + h * 0.18f, w, h * 0.82f, r, color);
 }
 
+static void draw_artist_glyph(float cx, float cy, float size, u32 color)
+{
+    gfx_circle(cx, cy - size * 0.20f, size * 0.22f, color);
+    float sw = size * 0.72f, sh = size * 0.34f;
+    gfx_round_rect(cx - sw * 0.5f, cy + size * 0.08f, sw, sh, sh * 0.45f, color);
+}
+
 static void draw_music_marquee(float x, float y, float size, int bold, u32 color, float max_w,
                                const char *full, int reset_key, float dt,
                                float cx, float cy, float cw, float ch)
@@ -4984,8 +5261,8 @@ static void draw_music_header(Ui *ui, int vcount, float a, float slide, float ar
     char pill_txt[48];
     float pill_w;
     if (ui->music_view) {
-        const char *other = L(ui->music_group ? S_ALBUMS : S_FOLDERS);
-        snprintf(pill_txt, sizeof(pill_txt), "%s", other);
+        const char *other = L(music_group_label((ui->music_group + 1) % MUSIC_GRP_COUNT));
+        text_ellipsis(pill_txt, sizeof(pill_txt), other, 0.45f, 76.0f);
         float kw = key_cap_width("SELECT");
         pill_w = 6.0f + kw + 4.0f + text_width(0.45f, 0, pill_txt) + 7.0f;
     } else {
@@ -5014,8 +5291,23 @@ static void draw_music_header(Ui *ui, int vcount, float a, float slide, float ar
     const char *raw_head;
     int badge_num;
     if (ui->music_view) {
-        raw_head = L(ui->music_group ? S_FOLDERS : S_ALBUMS);
-        badge_num = s_ngrp;
+        if (music_is_artist_mode(ui->music_group) && ui->music_artist >= 1 && ui->music_artist <= s_ngrp) {
+            raw_head = s_groups[ui->music_artist - 1].title;
+            badge_num = s_nart_alb;
+        } else {
+            raw_head = L(music_group_label(ui->music_group));
+            badge_num = s_ngrp;
+        }
+    } else if (music_is_artist_mode(ui->music_group)) {
+        if (ui->music_artist >= 1 && ui->music_artist <= s_ngrp) {
+            if (ui->music_album >= 1 && ui->music_album <= s_nart_alb)
+                raw_head = s_art_albums[ui->music_album - 1].title;
+            else
+                raw_head = s_groups[ui->music_artist - 1].title;
+        } else {
+            raw_head = L(S_ALL_TRACKS);
+        }
+        badge_num = vcount;
     } else if (ui->music_album >= 1 && ui->music_album <= s_ngrp) {
         raw_head = s_groups[ui->music_album - 1].title;
         badge_num = vcount;
@@ -5047,7 +5339,9 @@ static void draw_music_header(Ui *ui, int vcount, float a, float slide, float ar
     text_draw(bx + bw * 0.5f, hy + 12.0f, 0.45f, 1, count_fg, ALIGN_CENTER, num);
 }
 
-static void draw_music_grid_tile(Ui *ui, int idx, float x, float y, float s, int selected,
+static void draw_music_grid_tile(Ui *ui, int idx, const char *key, const char *raw_title, const char *raw_sub,
+                                 int rep_track, int is_all, int placeholder_kind,
+                                 float x, float y, float s, int selected,
                                  int playing_here, int playing, float dt, float a, float art_a,
                                  float cx, float cy, float cw, float ch)
 {
@@ -5063,7 +5357,7 @@ static void draw_music_grid_tile(Ui *ui, int idx, float x, float y, float s, int
     else
         gfx_glow(tx, ty + 2.0f, ts, ts, 4.0f, RGBA(0, 0, 0, (int)(75 * a)));
 
-    if (idx == 0) {
+    if (is_all) {
         u32 bg0 = th->ink ? COLOR_ALPHA(th->ink->panel_alt, (int)(245 * a))
                           : with_alpha(mix(th->card, th->accent, 0.28f), 0.94f * a);
         gfx_round_rect(tx, ty, ts, ts, rad, bg0);
@@ -5072,24 +5366,25 @@ static void draw_music_grid_tile(Ui *ui, int idx, float x, float y, float s, int
         u32 ic = th->ink ? with_alpha(th->ink->fg_hi, a) : RGBA(240, 244, 250, (int)(235 * a));
         draw_note(tx + ts * 0.5f, ty + ts * 0.48f, ts * 0.38f, ic);
     } else {
-        const MusicGroup *mg = &s_groups[idx - 1];
-        unsigned h = hash_str_color(mg->key, (unsigned)idx * 2654435761u);
+        unsigned h = hash_str_color(key ? key : "", (unsigned)(idx + 1) * 2654435761u);
         int r0 = 56 + (h >> 8) % 120, g0 = 58 + (h >> 16) % 110, b0 = 86 + (h >> 24) % 140;
         gfx_round_rect(tx, ty, ts, ts, rad, RGBA(r0, g0, b0, (int)(255 * a)));
         gfx_gradient_v(tx + 2.0f, ty + ts * 0.45f, ts - 4.0f, ts * 0.55f - 2.0f,
                        RGBA(0, 0, 0, 0), RGBA(0, 0, 0, (int)(75 * a)));
         u32 ph_col = RGBA(255, 255, 255, (int)(225 * a));
-        if (ui->music_group == MUSIC_GRP_FOLDERS)
+        if (placeholder_kind == 1)
             draw_folder_glyph(tx + ts * 0.5f, ty + ts * 0.5f, ts * 0.40f, ph_col);
+        else if (placeholder_kind == 2)
+            draw_artist_glyph(tx + ts * 0.5f, ty + ts * 0.5f, ts * 0.42f, ph_col);
         else
             draw_note(tx + ts * 0.5f, ty + ts * 0.5f, ts * 0.36f, ph_col);
 
         float cov_a = 0.0f;
-        Texture *cov = loader_cover_get(mg->rep_track, s_grp_gen, ui->music_cover_stamp, dt, &cov_a);
+        Texture *cov = loader_cover_get(rep_track, s_grp_gen, ui->music_cover_stamp, dt, &cov_a);
         if (cov)
             gfx_tex(cov, tx, ty, ts, ts, RGBA(255, 255, 255, (int)(255 * a * smooth(cov_a))));
 
-        if (ui->music_group == MUSIC_GRP_FOLDERS && cov) {
+        if (placeholder_kind == 1 && cov) {
             float bx = tx + 4.0f, by = ty + 4.0f;
             gfx_round_rect(bx, by, 14.0f, 11.0f, 3.0f, RGBA(12, 16, 24, (int)(175 * a)));
             draw_folder_glyph(bx + 7.0f, by + 5.5f, 8.5f, RGBA(242, 244, 248, (int)(235 * a)));
@@ -5114,13 +5409,6 @@ static void draw_music_grid_tile(Ui *ui, int idx, float x, float y, float s, int
     }
 
     /* Title & subtitle directly beneath the cover */
-    const char *raw_title = idx == 0 ? L(S_ALL_TRACKS) : s_groups[idx - 1].title;
-    char raw_sub[64];
-    if (idx == 0)
-        snprintf(raw_sub, sizeof(raw_sub), "%d %s", s_grp_count, L(S_TRACKS));
-    else
-        snprintf(raw_sub, sizeof(raw_sub), "%s", s_groups[idx - 1].sub);
-
     float max_lw = s + 6.0f;
     float lx = x - 3.0f;
     u32 tcol = selected ? with_alpha(THEME_INK(th, text, TEXT_MAIN), a)
@@ -5130,7 +5418,7 @@ static void draw_music_grid_tile(Ui *ui, int idx, float x, float y, float s, int
     float label_y = ty + ts + 10.5f;
     if (selected) {
         draw_music_marquee(lx, label_y, 0.43f, 1, tcol, max_lw, raw_title,
-                           10000 + ui->music_group * 500 + idx, dt, cx, cy, cw, ch);
+                           10000 + ui->music_group * 100000 + ui->music_artist * 400 + idx, dt, cx, cy, cw, ch);
     } else {
         char tbuf[48];
         text_ellipsis(tbuf, sizeof(tbuf), raw_title, 0.42f, max_lw);
@@ -5141,15 +5429,49 @@ static void draw_music_grid_tile(Ui *ui, int idx, float x, float y, float s, int
     text_draw(lx, label_y + 9.5f, 0.35f, 0, scol, ALIGN_LEFT, sbuf);
 }
 
+static void draw_music_grid_item(Ui *ui, int k, int artist_lvl0, int artist_lvl1,
+                                 float x, float y, int selected, int cur, int state,
+                                 float dt, float a, float art_a, float cx, float cy, float cw, float ch)
+{
+    int playing = state == MUSIC_PLAYING;
+    if (artist_lvl0) {
+        const MusicGroup *mg = &s_groups[k];
+        int playing_here = cur >= 0 && cur < MAX_MUSIC_TRACKS && state != MUSIC_STOPPED && s_track_grp[cur] == k + 1;
+        draw_music_grid_tile(ui, k, mg->key, mg->title, mg->sub, mg->rep_track, 0, 2,
+                             x, y, MGRID_TILE, selected, playing_here, playing, dt, a, art_a, cx, cy, cw, ch);
+    } else if (artist_lvl1) {
+        const ArtistAlbum *alb = &s_art_albums[k];
+        int playing_here = cur >= 0 && cur < MAX_MUSIC_TRACKS && state != MUSIC_STOPPED && s_art_track_alb[cur] == k + 1;
+        draw_music_grid_tile(ui, k, alb->key, alb->title, alb->sub, alb->rep_track, 0, 0,
+                             x, y, MGRID_TILE, selected, playing_here, playing, dt, a, art_a, cx, cy, cw, ch);
+    } else if (k == 0) {
+        char all_sub[48];
+        snprintf(all_sub, sizeof(all_sub), "%d %s", s_grp_count, L(S_TRACKS));
+        draw_music_grid_tile(ui, 0, "", L(S_ALL_TRACKS), all_sub, -1, 1, 0,
+                             x, y, MGRID_TILE, selected, 0, playing, dt, a, art_a, cx, cy, cw, ch);
+    } else {
+        const MusicGroup *mg = &s_groups[k - 1];
+        int playing_here = cur >= 0 && cur < MAX_MUSIC_TRACKS && state != MUSIC_STOPPED && s_track_grp[cur] == k;
+        draw_music_grid_tile(ui, k, mg->key, mg->title, mg->sub, mg->rep_track, 0,
+                             ui->music_group == MUSIC_GRP_FOLDERS ? 1 : 0,
+                             x, y, MGRID_TILE, selected, playing_here, playing, dt, a, art_a, cx, cy, cw, ch);
+    }
+}
+
 static void draw_music_grid(Ui *ui, float dt, float a, float slide, float art_a)
 {
-    int total = s_ngrp + 1;
+    int artist_mode = music_is_artist_mode(ui->music_group);
+    int artist_lvl0 = artist_mode && ui->music_artist == 0;
+    int artist_lvl1 = artist_mode && ui->music_artist >= 1;
+    int total = artist_lvl0 ? s_ngrp : (artist_lvl1 ? s_nart_alb : s_ngrp + 1);
+    int gsel = artist_lvl0 ? ui->artist_sel : ui->album_sel;
+    float gscroll = artist_lvl0 ? ui->artist_scroll : ui->album_scroll;
     int cur = music_current(), state = music_state();
     float cx = 0.0f, cy = MGRID_Y - 6.0f + slide, cw = MUSIC_PANEL_X - 6.0f, ch = 186.0f;
     gfx_clip(cx, cy, cw, ch);
 
-    int first_row = (int)floorf(ui->album_scroll) - 1;
-    int last_row = (int)ceilf(ui->album_scroll) + MGRID_VIS_ROWS;
+    int first_row = (int)floorf(gscroll) - 1;
+    int last_row = (int)ceilf(gscroll) + MGRID_VIS_ROWS;
     if (first_row < 0)
         first_row = 0;
 
@@ -5157,8 +5479,17 @@ static void draw_music_grid(Ui *ui, float dt, float a, float slide, float art_a)
     for (int r = first_row; r <= last_row + 1; r++) {
         for (int c = 0; c < MGRID_COLS; c++) {
             int k = r * MGRID_COLS + c;
-            if (k >= 1 && k < total)
-                loader_cover_get(s_groups[k - 1].rep_track, s_grp_gen, ui->music_cover_stamp, 0.0f, NULL);
+            if (k < 0 || k >= total)
+                continue;
+            int rep = -1;
+            if (artist_lvl0)
+                rep = s_groups[k].rep_track;
+            else if (artist_lvl1)
+                rep = s_art_albums[k].rep_track;
+            else if (k >= 1)
+                rep = s_groups[k - 1].rep_track;
+            if (rep >= 0)
+                loader_cover_get(rep, s_grp_gen, ui->music_cover_stamp, 0.0f, NULL);
         }
     }
 
@@ -5170,25 +5501,22 @@ static void draw_music_grid(Ui *ui, float dt, float a, float slide, float art_a)
             if (k >= total)
                 break;
             float x = MGRID_X + c * (MGRID_TILE + MGRID_GAP_X);
-            float y = MGRID_Y + (r - ui->album_scroll) * MGRID_ROW_H + slide;
+            float y = MGRID_Y + (r - gscroll) * MGRID_ROW_H + slide;
             if (y > cy + ch || y + MGRID_ROW_H < cy)
                 continue;
-            if (k == ui->album_sel) {
+            if (k == gsel) {
                 sel_x = x;
                 sel_y = y;
                 has_sel = 1;
                 continue;
             }
             float fade = clampf((cy + ch - y) / 20.0f, 0.0f, 1.0f) * clampf((y + MGRID_ROW_H - cy) / 20.0f, 0.0f, 1.0f);
-            int playing_here = cur >= 0 && cur < MAX_MUSIC_TRACKS && state != MUSIC_STOPPED && (k > 0 && s_track_grp[cur] == k);
-            draw_music_grid_tile(ui, k, x, y, MGRID_TILE, 0, playing_here, state == MUSIC_PLAYING,
+            draw_music_grid_item(ui, k, artist_lvl0, artist_lvl1, x, y, 0, cur, state,
                                  dt, a * fade, art_a, cx, cy, cw, ch);
         }
     }
     if (has_sel) {
-        int k = ui->album_sel;
-        int playing_here = cur >= 0 && cur < MAX_MUSIC_TRACKS && state != MUSIC_STOPPED && (k > 0 && s_track_grp[cur] == k);
-        draw_music_grid_tile(ui, k, sel_x, sel_y, MGRID_TILE, !ui->music_panel_focus, playing_here, state == MUSIC_PLAYING,
+        draw_music_grid_item(ui, gsel, artist_lvl0, artist_lvl1, sel_x, sel_y, !ui->music_panel_focus, cur, state,
                              dt, a, art_a, cx, cy, cw, ch);
     }
     gfx_clip_reset();
@@ -5333,12 +5661,12 @@ static void draw_music(Ui *ui)
         draw_music_grid(ui, dt, a, slide, art_a);
     } else {
         static RowCache cache[MTRACK_ROWS + 3];
-        static int cache_gen = -1, cache_cur = -2, cache_stopped = -1, cache_grp = -1, cache_mode = -1;
+        static int cache_gen = -1, cache_cur = -2, cache_stopped = -1, cache_grp = -1, cache_art = -1, cache_mode = -1;
         static const char *cache_lang;
         int stopped = state == MUSIC_STOPPED;
         if (cache_gen != music_generation() || cache_lang != L(S_UNKNOWN_ARTIST)
             || cache_cur != cur || cache_stopped != stopped
-            || cache_grp != ui->music_album || cache_mode != ui->music_group) {
+            || cache_grp != ui->music_album || cache_art != ui->music_artist || cache_mode != ui->music_group) {
             for (int i = 0; i < MTRACK_ROWS + 3; i++)
                 cache[i].idx = -1;
             cache_gen = music_generation();
@@ -5346,6 +5674,7 @@ static void draw_music(Ui *ui)
             cache_cur = cur;
             cache_stopped = stopped;
             cache_grp = ui->music_album;
+            cache_art = ui->music_artist;
             cache_mode = ui->music_group;
         }
         float cx = 0.0f, cy = MTRACK_Y - 2.0f + slide, cw = MUSIC_PANEL_X - 8.0f, ch = MTRACK_ROWS * MTRACK_ROW_H + 2.0f;
@@ -5406,7 +5735,11 @@ static void draw_music(Ui *ui)
     } else {
         theme_button(th, x + 6.5f, y, 6.5f, BTN_TRIANGLE, 0, with_alpha(LIGHT, 0.96f * a), with_alpha(DARK, a));
         x += 17.0f;
-        const char *tri_lbl = ui->music_view ? L(S_TRACKS) : L(ui->music_group ? S_FOLDERS : S_ALBUMS);
+        const char *tri_lbl = ui->music_view
+            ? L(S_TRACKS)
+            : (music_is_artist_mode(ui->music_group) && ui->music_artist >= 1
+                   ? L(S_ALBUMS)
+                   : L(music_group_label(ui->music_group)));
         text_draw(x, y + 4.5f, 0.54f, 0, label_col, ALIGN_LEFT, tri_lbl);
         x += text_width(0.54f, 0, tri_lbl) + 10.0f;
     }

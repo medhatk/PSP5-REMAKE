@@ -897,6 +897,14 @@ static const char *const T[S_COUNT][NL] = {
                             "Atalhos repostos para os valores padrão",
                             "Горячие клавиши сброшены по умолчанию",
                             "ショートカットを初期設定に戻しました" },
+    [S_ARTISTS] = { "Artists", "Artister", "Interpreten", "Artistes", "Artistas", "Artisti",
+                    "Artiesten", "Artistas", "Исполнители", "アーティスト" },
+    [S_ALBUM_ARTISTS] = { "Album Artists", "Albumartister", "Album-Interpreten", "Artistes d'album",
+                          "Artistas de álbum", "Artisti album", "Albumartiesten", "Artistas do álbum",
+                          "Исполнители альбома", "アルバムアーティスト" },
+    [S_UNKNOWN_ALBUM] = { "Unknown album", "Okänt album", "Unbekanntes Album", "Album inconnu",
+                          "Álbum desconocido", "Album sconosciuto", "Onbekend album",
+                          "Álbum desconhecido", "Неизвестный альбом", "不明なアルバム" },
 };
 
 static const char *const NAMES[LANG_COUNT] = { "", "English", "Svenska", "Deutsch", "Français", "Español",

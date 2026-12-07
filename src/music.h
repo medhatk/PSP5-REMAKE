@@ -10,10 +10,13 @@
 
 typedef struct {
     char path[256];
-    char title[96];  /* ID3-/M4A-titel, annars filnamnet utan .mp3/.m4a */
-    char artist[64]; /* ID3-/M4A-artist, annars "" */
-    char album[64];  /* ID3-/M4A-album, annars mappnamnet ("" i ms0:/MUSIC) */
-    u8 has_album_tag; /* 1 if album came from an ID3/M4A tag rather than folder fallback */
+    char title[96];        /* ID3-/M4A-titel, annars filnamnet utan .mp3/.m4a */
+    char artist[64];       /* ID3-/M4A-artist, annars "" */
+    char album_artist[64]; /* ID3 TPE2/TP2 eller M4A aART, annars "" */
+    char album[64];        /* ID3-/M4A-album, annars mappnamnet ("" i ms0:/MUSIC) */
+    u16 trackno;           /* spårnummer ur TRCK/ID3v1/trkn, 0 = saknas */
+    u16 year;              /* utgivningsår ur TDRC/TYER/TYE/ID3v1/©day, 0 = saknas */
+    u8 has_album_tag;      /* 1 if album came from an ID3/M4A tag rather than folder fallback */
 } Track;
 
 enum { MUSIC_STOPPED, MUSIC_PLAYING, MUSIC_PAUSED };

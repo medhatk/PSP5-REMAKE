@@ -26,9 +26,10 @@ typedef struct {
     u32 cur, cur_chunk, cur_in_chunk, cur_off, cur_stsc;
 } M4a;
 
-/* Titel, artist, album och spårnummer ur taggarna. Returnerar 1 om filen är AAC i MP4. */
+/* Titel, artist, albumartist, album, spårnummer och år ur taggarna. Returnerar 1 om filen är AAC i MP4. */
 int m4a_read_tags(SceUID fd, u32 file_size, char *title, int title_size, char *artist, int artist_size,
-                  char *album, int album_size, int *trackno);
+                  char *album_artist, int album_artist_size, char *album, int album_size,
+                  u16 *trackno, u16 *year);
 /* Omslaget (covr): JPEG- eller PNG-data som frigörs med free(), eller NULL */
 void *m4a_cover(const char *path, u32 *size);
 
