@@ -57,12 +57,16 @@ void config_load(const char *data_dir)
         sceIoClose(fd);
         buf[n > 0 ? n : 0] = 0;
         const char *p;
+        int legacy_sound_off = 0;
         if ((p = strstr(buf, "sound=")))
-            g_sound_on = p[6] != '0';
+            legacy_sound_off = p[6] == '0';
         if ((p = strstr(buf, "soundvol="))) {
             int v = atoi(p + 9);
             g_sound_vol = v < 0 ? 0 : v > 10 ? 10 : v;
         }
+        if (legacy_sound_off)
+            g_sound_vol = 0;
+        g_sound_on = 1;
         if ((p = strstr(buf, "bootanim=")))
             g_boot_anim = p[9] != '0';
         if ((p = strstr(buf, "lang=")))
@@ -87,8 +91,7 @@ void config_load(const char *data_dir)
             g_auto_sleep = p[10] - '0';
         if ((p = strstr(buf, "autostandby=")) && p[12] >= '0' && p[12] <= '3')
             g_auto_standby = p[12] - '0';
-        if ((p = strstr(buf, "control_center=")))
-            g_control_center = p[15] != '0';
+        g_control_center = 1;
         if ((p = strstr(buf, "dst=")) && p[4] >= '0' && p[4] <= '2')
             g_dt_dst = p[4] - '0';
         if ((p = strstr(buf, "datefmt=")) && p[8] >= '0' && p[8] <= '2')

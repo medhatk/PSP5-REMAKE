@@ -6497,19 +6497,9 @@ static void draw_cc_music(Ui *ui, float x, float y, float a, u32 bg)
     draw_play_glyph(x + w - 18, y + h / 2, 6, music_state() == MUSIC_PLAYING, with_alpha(inv, a));
 }
 
-static void draw_cc_sidebar_icon(int item, float cx, float cy, u32 c, u32 bg)
-{
-    if (item == CC_USB || item == CC_SETTINGS) {
-        Texture *tex = mask_tex_get(item == CC_USB ? UI_ICON_CC_USB : UI_ICON_CC_GEAR);
-        if (tex)
-            gfx_tex(tex, cx - 7.5f, cy - 7.5f, 15.0f, 15.0f, c);
-        return;
-    }
-    draw_cc_glyph(item, cx, cy, c, bg);
-}
-
 /* [medhatk] Control Center: Left sidebar overlay (Steam Deck Quick Access style).
- * Slides in from the left side of the screen over the current view. */
+ * Slides in from the left side of the screen over the current view.
+ * Displays all options vertically as text only with smooth selection animation. */
 static void draw_cc(Ui *ui)
 {
     const Theme *th = theme_cur();
@@ -6574,12 +6564,10 @@ static void draw_cc(Ui *ui)
         if (is_conf)
             base_tc = THEME_INK(th, err, RGBA(205, 48, 40, 255));
         u32 tc = with_alpha(base_tc, (0.76f + 0.24f * f) * e);
-        u32 ic_bg = mix(top, sel_bg, f);
-        draw_cc_sidebar_icon(k, ix + 15.0f, ry + row_h * 0.5f, tc, with_alpha(ic_bg, e));
         int bold = (k == ui->cc_sel);
-        float max_w = iw - 34.0f;
+        float max_w = iw - 22.0f;
         float sz = text_fit(0.56f, 0.43f, bold, max_w, label);
-        text_draw(ix + 29.0f, ry + 15.0f, sz, bold, tc, ALIGN_LEFT, label);
+        text_draw(ix + 11.0f, ry + 15.0f, sz, bold, tc, ALIGN_LEFT, label);
         if (k == CC_SCREENSHOT || k == CC_STANDBY || k == CC_SETTINGS)
             gfx_rect(ix + 4.0f, ry + row_h + 1.5f, iw - 8.0f, 1.0f, div_col);
     }
@@ -6832,7 +6820,7 @@ static void draw_launch_confirm(Ui *ui)
     const Theme *th = theme_cur();
     float a = smooth(ui->launch_confirm_anim);
     float scale = lerpf(0.92f, 1.0f, a);
-    const float w = 300.0f * scale, h = 166.0f * scale;
+    const float w = 300.0f * scale, h = 160.0f * scale;
     const float x = (SCREEN_W - w) * 0.5f;
     const float y = (SCREEN_H - h) * 0.5f + (1.0f - a) * 5.0f;
     const float cx = SCREEN_W * 0.5f;
@@ -6860,7 +6848,7 @@ static void draw_launch_confirm(Ui *ui)
 
     IconSlot *slot = loader_icon(idx);
     float icon_w = 78.0f * scale, icon_h = 43.0f * scale;
-    float icon_x = cx - icon_w * 0.5f, icon_y = y + 12.0f * scale;
+    float icon_x = cx - icon_w * 0.5f, icon_y = y + 14.0f * scale;
     if (slot && slot->state == SLOT_READY && slot->tex) {
         gfx_round_rect(icon_x - 3.0f * scale, icon_y - 3.0f * scale,
                        icon_w + 6.0f * scale, icon_h + 6.0f * scale, 8.0f * scale,
@@ -6876,33 +6864,24 @@ static void draw_launch_confirm(Ui *ui)
         float max_name_w = w - 28.0f * scale;
         text_ellipsis(item_name, sizeof(item_name), ui->list->items[idx].title, 0.60f * scale, max_name_w);
         float name_scale = text_fit(0.60f * scale, 0.46f * scale, 1, max_name_w, item_name);
-        text_draw(cx, y + 73.0f * scale, name_scale, 1, with_alpha(main_text, a), ALIGN_CENTER, item_name);
+        text_draw(cx, y + 76.0f * scale, name_scale, 1, with_alpha(main_text, a), ALIGN_CENTER, item_name);
     }
 
-    text_draw(cx, y + 92.0f * scale, 0.52f * scale, 0, with_alpha(main_text, a), ALIGN_CENTER,
+    text_draw(cx, y + 96.0f * scale, 0.52f * scale, 0, with_alpha(main_text, a), ALIGN_CENTER,
               L(S_LAUNCH_CONFIRM));
 
     const char *plbl = L(S_PLAY);
     float ptw = text_width(0.48f * scale, 1, plbl);
     float bw = fmaxf(92.0f * scale, 32.0f * scale + ptw);
-    const float bh = 24.0f * scale;
-    const float bx = cx - bw * 0.5f, by = y + 106.0f * scale;
+    const float bh = 25.0f * scale;
+    const float bx = cx - bw * 0.5f, by = y + 111.0f * scale;
     gfx_round_rect(bx, by, bw, bh, 9.0f * scale,
                    COLOR_ALPHA(RGBA(24, 130, 74, 255), (int)(255 * a)));
     float btn_x = cx - (14.0f * scale + ptw) * 0.5f;
     theme_button(th, btn_x + 5.5f * scale, by + bh * 0.5f, 5.5f * scale, BTN_CROSS, 1,
                  with_alpha(LIGHT, a), with_alpha(DARK, a));
-    text_draw(btn_x + 15.0f * scale, by + 16.5f * scale, 0.48f * scale, 1,
+    text_draw(btn_x + 15.0f * scale, by + 17.0f * scale, 0.48f * scale, 1,
               with_alpha(RGBA(255, 255, 255, 255), a), ALIGN_LEFT, plbl);
-
-    const char *clbl = L(S_BACK);
-    float ctw = text_width(0.46f * scale, 0, clbl);
-    float cancel_x = cx - (14.0f * scale + ctw) * 0.5f;
-    float cancel_y = y + 148.0f * scale;
-    theme_button(th, cancel_x + 5.0f * scale, cancel_y, 5.0f * scale, BTN_CIRCLE, has_bg || !th->ink || th->ink->dark,
-                 with_alpha(LIGHT, 0.90f * a), with_alpha(DARK, a));
-    text_draw(cancel_x + 14.0f * scale, cancel_y + 3.8f * scale, 0.46f * scale, 0,
-              with_alpha(main_text, 0.85f * a), ALIGN_LEFT, clbl);
 }
 
 static void draw_launch_transition(Ui *ui)
@@ -6910,7 +6889,7 @@ static void draw_launch_transition(Ui *ui)
     const Theme *th = theme_cur();
     float p = smooth(ui->launch);
     float fade = 1.0f - smooth(p * 2.2f);
-    float w = lerpf(300.0f, SCREEN_W, p), h = lerpf(166.0f, SCREEN_H, p);
+    float w = lerpf(300.0f, SCREEN_W, p), h = lerpf(160.0f, SCREEN_H, p);
     float x = (SCREEN_W - w) * 0.5f, y = (SCREEN_H - h) * 0.5f;
     float r = 10.0f * (1.0f - p);
     float cx = SCREEN_W * 0.5f;
@@ -6930,7 +6909,7 @@ static void draw_launch_transition(Ui *ui)
     if (fade > 0.01f) {
         IconSlot *slot = loader_icon(idx);
         float icon_w = lerpf(78.0f, 120.0f, p), icon_h = lerpf(43.0f, 67.0f, p);
-        float icon_x = cx - icon_w * 0.5f, icon_y = y + 12.0f * (1.0f - p);
+        float icon_x = cx - icon_w * 0.5f, icon_y = y + 14.0f * (1.0f - p);
         if (slot && slot->state == SLOT_READY && slot->tex) {
             gfx_round_rect(icon_x - 3.0f, icon_y - 3.0f, icon_w + 6.0f, icon_h + 6.0f, 8.0f * (1.0f - p),
                            RGBA(8, 11, 19, (int)(130.0f * fade)));
@@ -6939,13 +6918,13 @@ static void draw_launch_transition(Ui *ui)
         if (idx >= 0) {
             char item_name[96] = "";
             text_ellipsis(item_name, sizeof(item_name), ui->list->items[idx].title, 0.60f, 272.0f);
-            float text_y = y + 73.0f * (1.0f - p);
+            float text_y = y + 76.0f * (1.0f - p);
             text_draw(cx, text_y, 0.60f, 1, with_alpha(main_text, fade), ALIGN_CENTER, item_name);
         }
-        text_draw(cx, y + 92.0f * (1.0f - p), 0.52f, 0,
+        text_draw(cx, y + 96.0f * (1.0f - p), 0.52f, 0,
                   with_alpha(main_text, fade), ALIGN_CENTER, L(S_LAUNCH_CONFIRM));
-        float button_w = lerpf(92.0f, 112.0f, p), button_h = lerpf(24.0f, 32.0f, p);
-        float button_y = y + 106.0f * (1.0f - p);
+        float button_w = lerpf(92.0f, 112.0f, p), button_h = lerpf(25.0f, 32.0f, p);
+        float button_y = y + 111.0f * (1.0f - p);
         gfx_round_rect(cx - button_w * 0.5f, button_y, button_w, button_h, 9.0f * (1.0f - p),
                        RGBA(24, 130, 74, (int)(255.0f * fade)));
         text_draw(cx, button_y + button_h * 0.70f, 0.48f, 1,

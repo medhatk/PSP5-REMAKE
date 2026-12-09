@@ -62,7 +62,7 @@ typedef struct {
     int count;
 } Category;
 
-enum { CAT_PSP5, CAT_THEME, CAT_CUSTOMIZE, CAT_PERF, CAT_SYSTEM, CAT_PLUGINS, CAT_POWER, CAT_ABOUT, CAT_COUNT };
+enum { CAT_SYSTEM, CAT_THEME, CAT_CUSTOMIZE, CAT_PERF, CAT_PLUGINS, CAT_POWER, CAT_ABOUT, CAT_COUNT };
 enum { SUB_NONE, SUB_DATETIME, SUB_STORAGE, SUB_TOP_TABS, SUB_MEDIA_TABS, SUB_SHORTCUTS, SUB_COUNT };
 
 /* Allocated lazily on first settings_open() to keep the PRX .bss footprint compact for VBOOT.PBP */
@@ -429,17 +429,6 @@ static void fill_storage(Category *c)
         fill_storage_dev(c, L(S_F_MS), &st.ms, S_STORAGE_NOT_INSERTED);
 }
 
-/* "ARK-5 · PSP-2000" – vilken CFW och modell psp5 upptäckte */
-static const char *system_name(void)
-{
-    static char buf[40];
-    if (sys_ark_version())
-        snprintf(buf, sizeof(buf), "ARK-%d  ·  %s", sys_ark_version(), model_name());
-    else
-        snprintf(buf, sizeof(buf), "-");
-    return buf;
-}
-
 static int ensure_storage(void)
 {
     if (!s_cats)
@@ -458,25 +447,69 @@ static void build(int rebuild)
     memset(s_cats, 0, CAT_COUNT * sizeof(*s_cats));
     s_wrapped = NULL; /* nytt språk eller typsnitt: bryt om beskrivningarna */
     Category *c;
+    int ark4 = sys_ark_version() == 4, psp1000 = sys_is_psp1000(), go = sys_model() == 4;
 
-    c = &s_cats[CAT_PSP5];
-    c->name = "PSP5 REMAKE"; /* [medhatk] Renamed project/fork category in Settings sidebar */
-    c->desc = L(S_DESC_PSP5);
-    toggle(c, L(S_BOOT_PSP5), &g_cfw.launcher);
-    toggle(c, L(S_SOUNDS), &g_sound_on);
-    c->items[c->count - 1].own = 1;
-    toggle(c, L(S_CONTROL_CENTER), &g_control_center); /* av: HOME går till systemet / Custom Home (issue #16) */
-    c->items[c->count - 1].own = 1;
+    c = &s_cats[CAT_SYSTEM];
+    c->name = L(S_CAT_SYSTEM);
+    s_br_item = NULL;
+    {
+        int br = sys_brightness(), vol = sys_volume();
+        if (br >= 0 && br <= BRIGHT_MAX) {
+            br_build(br);
+            choice(c, L(S_BRIGHTNESS), &s_bright, s_br_opts, s_br_n);
+            Item *it = &c->items[c->count - 1];
+            it->set = set_brightness;
+            it->immediate = 1;
+            s_br_item = it;
+        }
+        if (vol >= 0 && vol <= VOLUME_MAX) {
+            for (int i = 0; i <= VOLUME_MAX; i++) {
+                snprintf(s_vol_text[i], sizeof(s_vol_text[i]), "%d", i);
+                s_vol_opts[i] = s_vol_text[i];
+            }
+            s_volume = vol;
+            choice(c, L(S_VOLUME), &s_volume, s_vol_opts, VOLUME_MAX + 1);
+            Item *it = &c->items[c->count - 1];
+            it->set = set_volume;
+            it->immediate = 1;
+        }
+    }
+    s_psp_circle = sys_confirm_is_circle() ? 1 : 0;
+    s_confirm_circle = s_psp_circle;
+    choice(c, L(S_BUTTON_ASSIGN), &s_psp_circle, OPT_PSP_CONFIRM, N(OPT_PSP_CONFIRM));
+    c->items[c->count - 1].set = set_button_assign;
+    c->items[c->count - 1].immediate = 1;
     choice(c, L(S_LANGUAGE), &g_lang_setting, OPT_LANG, LANG_COUNT);
     c->items[c->count - 1].own = 1;
-    info(c, L(S_IS_LAUNCHER), L(sys_is_launcher() ? S_YES : S_NO));
+    toggle(c, L(S_BOOT_PSP5), &g_cfw.launcher);
+    action(c, L(S_USB_MODE), SA_USB, 0);
+    subpage(c, L(S_DATETIME), SUB_DATETIME, NULL);
+    /* Reading device free space can block on a missing or busy memory stick.
+     * Query it only when the Storage subpage is opened. */
+    subpage(c, L(S_STORAGE), SUB_STORAGE, NULL);
+    action(c, L(S_SAVEDATA), SA_SAVEDATA, 0);
     action(c, L(S_CLEAR_CACHE), SA_CLEAR_CACHE, 0);
-#ifdef PSP5_ARK4
-    info(c, L(S_VERSION), "1.1.0 (ARK-4)"); /* [medhatk] PSP5 REMAKE release version */
-#else
-    info(c, L(S_VERSION), "1.1.0 (ARK-5)"); /* [medhatk] PSP5 REMAKE release version */
-#endif
-    info(c, "CFW", system_name());
+    if (!psp1000)
+        toggle(c, L(S_USB_CHARGE), &g_cfw.usbcharge);
+    toggle(c, L(S_WPA2), &g_cfw.wpa2);
+    choice(c, L(S_SKIP_LOGOS), &g_cfw.skiplogos, OPT_LOGOS, N(OPT_LOGOS));
+    choice(c, L(S_HIDE_PICS), &g_cfw.hidepics, OPT_PICS, N(OPT_PICS));
+    toggle(c, L(S_HIDE_MAC), &g_cfw.hidemac);
+    toggle(c, L(S_HIDE_DLC), &g_cfw.hidedlc);
+    toggle(c, L(S_NO_LED), &g_cfw.noled);
+    if (go) {
+        /* PSP Go: ingen UMD-läsare, men Pausa spel (som i arkMenu) */
+        toggle(c, L(S_NO_PAUSE), &g_cfw.disablepause);
+        toggle(c, L(S_HIB_BLOCK), &g_cfw.hibblock);
+    } else {
+        toggle(c, L(S_NO_UMD), &g_cfw.noumd);
+    }
+    toggle(c, L(S_NO_ANALOG), &g_cfw.noanalog);
+    if (!ark4)
+        toggle(c, L(S_VITA_MUTE), &g_cfw.vitamute);
+    toggle(c, L(S_QA_FLAGS), &g_cfw.qaflags);
+    choice(c, L(S_UMD_REGION), &g_cfw.regionchange, OPT_UMDREG, N(OPT_UMDREG));
+    choice(c, L(S_XMB_REGION), &g_cfw.vshregion, OPT_VSHREG, N(OPT_VSHREG));
 
     c = &s_cats[CAT_THEME];
     c->name = L(S_CAT_THEME);
@@ -521,7 +554,6 @@ static void build(int rebuild)
     c->desc = L(S_DESC_PERF);
     /* ARK-4 har bara Auto/133/222/333 och på/av för extra minne och minneskortscache;
      * PSP-1000 har varken extra minne eller USB-laddning (som i arkMenu) */
-    int ark4 = sys_ark_version() == 4, psp1000 = sys_is_psp1000(), go = sys_model() == 4;
     if (ark4) {
         if (g_cfw.clock_game > CLOCK_333) g_cfw.clock_game = CLOCK_333;
         if (g_cfw.clock_vsh > CLOCK_333) g_cfw.clock_vsh = CLOCK_333;
@@ -542,64 +574,6 @@ static void build(int rebuild)
     else
         choice(c, L(S_MS_CACHE), &g_cfw.mscache, OPT_MSCACHE, N(OPT_MSCACHE));
     choice(c, L(S_ISO_CACHE), &g_cfw.infernocache, OPT_INFERNO, N(OPT_INFERNO));
-
-    c = &s_cats[CAT_SYSTEM];
-    c->name = L(S_CAT_SYSTEM);
-    s_br_item = NULL;
-    {
-        int br = sys_brightness(), vol = sys_volume();
-        if (br >= 0 && br <= BRIGHT_MAX) {
-            br_build(br);
-            choice(c, L(S_BRIGHTNESS), &s_bright, s_br_opts, s_br_n);
-            Item *it = &c->items[c->count - 1];
-            it->set = set_brightness;
-            it->immediate = 1;
-            s_br_item = it;
-        }
-        if (vol >= 0 && vol <= VOLUME_MAX) {
-            for (int i = 0; i <= VOLUME_MAX; i++) {
-                snprintf(s_vol_text[i], sizeof(s_vol_text[i]), "%d", i);
-                s_vol_opts[i] = s_vol_text[i];
-            }
-            s_volume = vol;
-            choice(c, L(S_VOLUME), &s_volume, s_vol_opts, VOLUME_MAX + 1);
-            Item *it = &c->items[c->count - 1];
-            it->set = set_volume;
-            it->immediate = 1;
-        }
-    }
-    s_psp_circle = sys_confirm_is_circle() ? 1 : 0;
-    s_confirm_circle = s_psp_circle;
-    choice(c, L(S_BUTTON_ASSIGN), &s_psp_circle, OPT_PSP_CONFIRM, N(OPT_PSP_CONFIRM));
-    c->items[c->count - 1].set = set_button_assign;
-    c->items[c->count - 1].immediate = 1;
-    action(c, L(S_USB_MODE), SA_USB, 0);
-    subpage(c, L(S_DATETIME), SUB_DATETIME, NULL);
-    /* Reading device free space can block on a missing or busy memory stick.
-     * Query it only when the Storage subpage is opened. */
-    subpage(c, L(S_STORAGE), SUB_STORAGE, NULL);
-    action(c, L(S_SAVEDATA), SA_SAVEDATA, 0);
-    if (!psp1000)
-        toggle(c, L(S_USB_CHARGE), &g_cfw.usbcharge);
-    toggle(c, L(S_WPA2), &g_cfw.wpa2);
-    choice(c, L(S_SKIP_LOGOS), &g_cfw.skiplogos, OPT_LOGOS, N(OPT_LOGOS));
-    choice(c, L(S_HIDE_PICS), &g_cfw.hidepics, OPT_PICS, N(OPT_PICS));
-    toggle(c, L(S_HIDE_MAC), &g_cfw.hidemac);
-    toggle(c, L(S_HIDE_DLC), &g_cfw.hidedlc);
-    toggle(c, L(S_NO_LED), &g_cfw.noled);
-    if (go) {
-        /* PSP Go: ingen UMD-läsare, men Pausa spel (som i arkMenu) */
-        toggle(c, L(S_NO_PAUSE), &g_cfw.disablepause);
-        toggle(c, L(S_HIB_BLOCK), &g_cfw.hibblock);
-    } else {
-        toggle(c, L(S_NO_UMD), &g_cfw.noumd);
-    }
-    toggle(c, L(S_NO_ANALOG), &g_cfw.noanalog);
-    if (!ark4)
-        toggle(c, L(S_VITA_MUTE), &g_cfw.vitamute);
-    toggle(c, L(S_QA_FLAGS), &g_cfw.qaflags);
-    choice(c, L(S_UMD_REGION), &g_cfw.regionchange, OPT_UMDREG, N(OPT_UMDREG));
-    choice(c, L(S_XMB_REGION), &g_cfw.vshregion, OPT_VSHREG, N(OPT_VSHREG));
 
     c = &s_cats[CAT_PLUGINS];
     c->name = L(S_CAT_PLUGINS);
@@ -887,11 +861,6 @@ int settings_update(const UiInput *in, float dt)
                 snprintf(S.toast, sizeof(S.toast), "%s", L(S_KEEP_ONE_MEDIA));
                 S.toast_time = 2.0f;
                 sound_play(SND_ERROR);
-            } else if (it->value == &g_control_center && *it->value &&
-                       !config_has_cc_shortcut(0, g_btn_triangle)) {
-                snprintf(S.toast, sizeof(S.toast), "%s", L(S_KEEP_CC_SHORTCUT));
-                S.toast_time = 2.4f;
-                sound_play(SND_ERROR);
             } else {
                 *it->value = !*it->value;
                 mark_dirty(it);
@@ -1118,10 +1087,17 @@ static void draw_info_icon(float cx, float cy, u32 col)
 /* Kategoriikoner: förrenderade former från tools/make_icons.ps1, färgas efter den valda raden. */
 static void draw_cat_icon(int cat, float cx, float cy, u32 col)
 {
-    if (cat == CAT_ABOUT)
-        ui_draw_mask_icon(UI_ICON_CAT_ABOUT, cx, cy, col);
-    else if (cat >= 0 && cat < CAT_ABOUT)
-        ui_draw_mask_icon(UI_ICON_CAT_PSP5 + cat, cx, cy, col);
+    static const int icons[CAT_COUNT] = {
+        UI_ICON_CAT_SYSTEM,
+        UI_ICON_CAT_THEME,
+        UI_ICON_CAT_CUSTOMIZE,
+        UI_ICON_CAT_PERF,
+        UI_ICON_CAT_PLUGINS,
+        UI_ICON_CAT_POWER,
+        UI_ICON_CAT_ABOUT,
+    };
+    if (cat >= 0 && cat < CAT_COUNT)
+        ui_draw_mask_icon(icons[cat], cx, cy, col);
 }
 
 static void draw_toggle(float x, float y, int on, u32 on_color, const Theme *t, float a)
