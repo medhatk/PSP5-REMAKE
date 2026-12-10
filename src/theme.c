@@ -115,6 +115,85 @@ static const ThemeInk INK_ANNIV_DARK = {
     .dark = 1,
 };
 
+/* --- Carbon Matte ---
+ * Helt matt kolsvart/grafitpalett utan glöd eller gloria. Gränssnittet är monokromt
+ * kolgrått, med undantag för PÅ/AV-omkopplare och bekräftelseknappar som får tydliga
+ * semantiska matta färger efter åtgärd (grönt = PÅ/bekräfta, bärnsten = varning,
+ * rött = AV/radera/ersätt/stäng av). */
+#define CARBON_BG_TOP           HEX(0x18181A)
+#define CARBON_BG_BOT           HEX(0x121214)
+#define CARBON_SET_TOP          HEX(0x1B1B1E)
+#define CARBON_SET_BOT          HEX(0x131316)
+#define CARBON_SURFACE          HEX(0x212124)
+#define CARBON_SURFACE_ALT      HEX(0x1B1B1E)
+#define CARBON_SURFACE_DEEP     HEX(0x151517)
+#define CARBON_SURFACE_HI       HEX(0x2B2B2F)
+#define CARBON_GRAPHITE         HEX(0x19191C)
+#define CARBON_GRAPHITE_SOFT    HEX(0x222226)
+#define CARBON_BORDER           HEX(0x333338)
+#define CARBON_BORDER_HI        HEX(0x48484F)
+#define CARBON_SHADOW           HEX(0x0B0B0D)
+#define CARBON_TEXT             HEX(0xEAEAEF)
+#define CARBON_TEXT_DIM         HEX(0x9A9AA3)
+#define CARBON_TEXT_MUTED       HEX(0x686870)
+#define CARBON_FG_HI            HEX(0xE0E0E6)
+#define CARBON_ACCENT           HEX(0xD4D4DC)
+#define CARBON_TOGGLE_NEUTRAL   HEX(0xC2C2CC)
+#define CARBON_PILL_INK         HEX(0x141416)
+#define CARBON_SEL_FILL         HEX(0x29292E)
+#define CARBON_SEL_INK          HEX(0xF2F2F6)
+#define CARBON_KNOB_ON          HEX(0xF2F2F6)
+#define CARBON_KNOB_OFF         HEX(0xB8A4A7)
+#define CARBON_SWITCH_ON        HEX(0x2B8F57)
+#define CARBON_SWITCH_ON_EDGE   HEX(0x3EB070)
+#define CARBON_SWITCH_OFF       HEX(0x362326)
+#define CARBON_SWITCH_OFF_EDGE  HEX(0x5E363B)
+#define CARBON_CROSS            HEX(0x469BE0) /* matt himmelsblå ✕ */
+#define CARBON_SQUARE           HEX(0xD65892) /* matt rosa □ */
+#define CARBON_CIRCLE           HEX(0xD44C56) /* matt röd ○ */
+#define CARBON_TRIANGLE         HEX(0x3AA86B) /* matt grön △ */
+#define CARBON_OK               HEX(0x3AA86B)
+#define CARBON_WARN             HEX(0xD99B38)
+#define CARBON_ERR              HEX(0xDF5454)
+#define CARBON_CONFIRM_FILL     HEX(0x1F4A33)
+#define CARBON_CONFIRM_EDGE     HEX(0x3DB070)
+#define CARBON_CONFIRM_INK      HEX(0xECF7F0)
+#define CARBON_WARN_FILL        HEX(0x3F2F17)
+#define CARBON_WARN_EDGE        HEX(0xDE9E36)
+#define CARBON_WARN_INK         HEX(0xFBF0DC)
+#define CARBON_DANGER_FILL      HEX(0x471F23)
+#define CARBON_DANGER_EDGE      HEX(0xDF5454)
+#define CARBON_DANGER_INK       HEX(0xFCECEC)
+#define CARBON_DANGER_IDLE_FILL HEX(0x29191B)
+#define CARBON_DANGER_IDLE_EDGE HEX(0x5E2B2F)
+
+static const ThemeInk INK_CARBON = {
+    .text = CARBON_TEXT, .text_dim = CARBON_TEXT_DIM, .text_muted = CARBON_TEXT_MUTED,
+    .text_inverse = CARBON_TEXT,
+    .panel = CARBON_SURFACE, .panel_alt = CARBON_SURFACE_ALT,
+    .panel_deep = CARBON_SURFACE_DEEP, .panel_hi = CARBON_SURFACE_HI,
+    .border = CARBON_BORDER, .border_hi = CARBON_BORDER_HI,
+    .graphite = CARBON_GRAPHITE, .graphite_soft = CARBON_GRAPHITE_SOFT,
+    .shadow = CARBON_SHADOW,
+    .sel_fill = CARBON_SEL_FILL, .sel_ink = CARBON_SEL_INK, .sel_edge = CARBON_ACCENT,
+    .toggle_off = CARBON_SWITCH_OFF, .knob = CARBON_KNOB_ON,
+    .sym = { [THEME_SYM_CROSS] = CARBON_CROSS, [THEME_SYM_SQUARE] = CARBON_SQUARE,
+             [THEME_SYM_CIRCLE] = CARBON_CIRCLE, [THEME_SYM_TRIANGLE] = CARBON_TRIANGLE },
+    .ok = CARBON_OK, .warn = CARBON_WARN, .err = CARBON_ERR,
+    .fg_hi = CARBON_FG_HI,
+    .pill_fill = CARBON_ACCENT, .pill_ink = CARBON_PILL_INK,
+    .toggle_on = CARBON_TOGGLE_NEUTRAL,
+    .inv_dim = CARBON_TEXT_DIM,
+    .switch_on = CARBON_SWITCH_ON, .switch_on_edge = CARBON_SWITCH_ON_EDGE,
+    .switch_off_edge = CARBON_SWITCH_OFF_EDGE, .knob_off = CARBON_KNOB_OFF,
+    .confirm_fill = CARBON_CONFIRM_FILL, .confirm_edge = CARBON_CONFIRM_EDGE, .confirm_ink = CARBON_CONFIRM_INK,
+    .warn_fill = CARBON_WARN_FILL, .warn_edge = CARBON_WARN_EDGE, .warn_ink = CARBON_WARN_INK,
+    .danger_fill = CARBON_DANGER_FILL, .danger_edge = CARBON_DANGER_EDGE, .danger_ink = CARBON_DANGER_INK,
+    .danger_idle_fill = CARBON_DANGER_IDLE_FILL, .danger_idle_edge = CARBON_DANGER_IDLE_EDGE,
+    .dark = 1,
+    .no_glow = 1,
+};
+
 /* De 16 befintliga temana anger inte `ink` och får därmed NULL (C nollställer
  * utelämnade fält): ritvägarna behåller exakt sina nuvarande färger. */
 static const Theme THEMES[] = {
@@ -151,6 +230,9 @@ static const Theme THEMES[] = {
     { "anniv30_dark", "30th Anniversary Dark", ANNIV_DARK_BG, ANNIV_DARK_SURFACE_DEEP, ANNIV_DARK_BG, ANNIV_DARK_SURFACE_ALT,
       RGBA(0x36, 0x37, 0x3B, 36), RGBA(0x18, 0xA6, 0x96, 20), 0, ANNIV_DARK_ACCENT, ANNIV_DARK_SURFACE,
       DECO_ANNIV_DARK, 0, &INK_ANNIV_DARK },
+    { "carbon", "Carbon Matte", CARBON_BG_TOP, CARBON_BG_BOT, CARBON_SET_TOP, CARBON_SET_BOT,
+      0, 0, 0, CARBON_ACCENT, CARBON_SURFACE,
+      DECO_SPOT, 0, &INK_CARBON },
     /* PS1–PS4, som PS5:s Utseende */
     { "ps1", "PS1", C(108, 108, 116), C(42, 42, 48), C(116, 116, 124), C(46, 46, 52),
       RGBA(244, 244, 248, 56), RGBA(176, 176, 186, 30), 0, C(224, 224, 232), C(80, 80, 88), DECO_PS1, 0 },
@@ -193,6 +275,11 @@ u32 theme_toggle_on(const Theme *t)
     return t->ink ? t->ink->toggle_on : scaled(t->accent, 0.63f, 255);
 }
 
+u32 theme_switch_on(const Theme *t)
+{
+    return (t && t->ink && t->ink->switch_on) ? t->ink->switch_on : theme_toggle_on(t);
+}
+
 static u32 ps_sym_color(int kind, int light_plate)
 {
     if (light_plate) {
@@ -226,7 +313,10 @@ void theme_button(const Theme *t, float cx, float cy, float r, int kind, int on_
                                    : THEME_SYM_TRIANGLE;
     if (!on_dark && !t->ink->dark && pa > 4)
         gfx_circle(cx, cy, r + 0.7f, COLOR_ALPHA(t->ink->shadow, (pa * 165) / 255));
-    gfx_button(cx, cy, r, kind, COLOR_ALPHA(t->ink->knob, pa), COLOR_ALPHA(t->ink->sym[sym], ma));
+    int caller_dark_plate = (ch(plate, 0) + ch(plate, 1) + ch(plate, 2)) <= 384;
+    int light_pill = (ch(t->ink->pill_fill, 0) + ch(t->ink->pill_fill, 1) + ch(t->ink->pill_fill, 2)) > 450;
+    u32 btn_plate = (caller_dark_plate && light_pill) ? t->ink->panel_deep : t->ink->knob;
+    gfx_button(cx, cy, r, kind, COLOR_ALPHA(btn_plate, pa), COLOR_ALPHA(t->ink->sym[sym], ma));
 }
 
 void theme_sel_box(const Theme *t, float x, float y, float w, float h, float r, u32 legacy_fill)
@@ -240,6 +330,76 @@ void theme_sel_box(const Theme *t, float x, float y, float w, float h, float r, 
         return;
     gfx_round_rect(x, y, w, h, r, COLOR_ALPHA(t->ink->sel_fill, a));
     gfx_ring(x, y, w, h, r, COLOR_ALPHA(t->ink->sel_edge, a));
+}
+
+int theme_has_semantic_actions(const Theme *t)
+{
+    return t && t->ink && (t->ink->confirm_fill || t->ink->danger_fill || t->ink->warn_fill);
+}
+
+void theme_action_box(const Theme *t, float x, float y, float w, float h, float r,
+                      int kind, int selected, u32 legacy_sel_fill, u32 legacy_idle_fill, float a)
+{
+    float fa = clampf(a, 0.0f, 1.0f);
+    if (!theme_has_semantic_actions(t)) {
+        if (selected)
+            theme_sel_box(t, x, y, w, h, r, alpha(legacy_sel_fill, fa));
+        else if (legacy_idle_fill)
+            gfx_round_rect(x, y, w, h, r, alpha(legacy_idle_fill, fa));
+        return;
+    }
+    const ThemeInk *ink = t->ink;
+    if (selected) {
+        u32 fill = ink->sel_fill, edge = ink->sel_edge;
+        if (kind == THEME_ACT_CONFIRM && ink->confirm_fill) {
+            fill = ink->confirm_fill;
+            edge = ink->confirm_edge;
+        } else if (kind == THEME_ACT_WARN && ink->warn_fill) {
+            fill = ink->warn_fill;
+            edge = ink->warn_edge;
+        } else if (kind == THEME_ACT_DANGER && ink->danger_fill) {
+            fill = ink->danger_fill;
+            edge = ink->danger_edge;
+        }
+        int ia = (int)(255.0f * fa);
+        if (ia > 0) {
+            gfx_round_rect(x, y, w, h, r, COLOR_ALPHA(fill, ia));
+            gfx_ring(x, y, w, h, r, COLOR_ALPHA(edge, ia));
+        }
+    } else if (legacy_idle_fill) {
+        int ia = (int)(255.0f * fa);
+        if (ia <= 0)
+            return;
+        if (kind == THEME_ACT_DANGER && ink->danger_idle_fill) {
+            gfx_round_rect(x, y, w, h, r, COLOR_ALPHA(ink->danger_idle_fill, ia));
+            if (ink->danger_idle_edge)
+                gfx_ring(x, y, w, h, r, COLOR_ALPHA(ink->danger_idle_edge, ia));
+        } else {
+            gfx_round_rect(x, y, w, h, r, COLOR_ALPHA(ink->panel_alt, ia));
+            gfx_ring(x, y, w, h, r, COLOR_ALPHA(ink->border, ia));
+        }
+    }
+}
+
+u32 theme_action_ink(const Theme *t, int kind, int selected, u32 legacy_sel_ink, u32 legacy_idle_ink)
+{
+    if (!theme_has_semantic_actions(t))
+        return selected ? legacy_sel_ink : legacy_idle_ink;
+    const ThemeInk *ink = t->ink;
+    if (selected) {
+        if (kind == THEME_ACT_CONFIRM && ink->confirm_ink)
+            return ink->confirm_ink;
+        if (kind == THEME_ACT_WARN && ink->warn_ink)
+            return ink->warn_ink;
+        if (kind == THEME_ACT_DANGER && ink->danger_ink)
+            return ink->danger_ink;
+        return ink->sel_ink;
+    }
+    if (kind == THEME_ACT_DANGER)
+        return ink->err;
+    if (kind == THEME_ACT_WARN)
+        return ink->warn;
+    return legacy_idle_ink;
 }
 
 u32 theme_row_fill(const Theme *t, float a)
@@ -414,11 +574,15 @@ void theme_backdrop(const Theme *t, float time, const float tone[3], int setting
     if (settings) {
         gfx_gradient_v(0, 0, SCREEN_W, SCREEN_H, t->stop, t->sbottom);
         if (t->ink) {
-            /* ljusa teman: mycket diskret tonal skiftning åt höger, inget kraftigt mörkande */
-            gfx_gradient_h(SCREEN_W / 2, 0, SCREEN_W / 2, SCREEN_H,
-                           COLOR_ALPHA(t->ink->panel_deep, 0), COLOR_ALPHA(t->ink->panel_deep, 36));
-            gfx_glow(70, -60, 60, 60, 120, alpha(t->glow, 0.75f));
-            gfx_glow(-30, 236, 280, 30, 46, alpha(t->haze, 0.85f));
+            /* ljusa/matta teman: mycket diskret tonal skiftning åt höger, inget kraftigt mörkande */
+            if (!t->ink->no_glow) {
+                gfx_gradient_h(SCREEN_W / 2, 0, SCREEN_W / 2, SCREEN_H,
+                               COLOR_ALPHA(t->ink->panel_deep, 0), COLOR_ALPHA(t->ink->panel_deep, 36));
+            }
+            if (ch(t->glow, 3) > 0)
+                gfx_glow(70, -60, 60, 60, 120, alpha(t->glow, 0.75f));
+            if (ch(t->haze, 3) > 0)
+                gfx_glow(-30, 236, 280, 30, 46, alpha(t->haze, 0.85f));
         } else {
             gfx_gradient_h(SCREEN_W / 2, 0, SCREEN_W / 2, SCREEN_H, scaled(t->sbottom, 0.8f, 0), scaled(t->sbottom, 0.8f, 150));
             /* strålkastarljus uppe till vänster och ett svagt dis nere */
@@ -433,8 +597,10 @@ void theme_backdrop(const Theme *t, float time, const float tone[3], int setting
                        RGBA((int)fminf(255, ch(t->top, 0) + tone[0] * k), (int)fminf(255, ch(t->top, 1) + tone[1] * k),
                             (int)fminf(255, ch(t->top, 2) + tone[2] * k), 255),
                        t->bottom);
-        gfx_glow(30, -110, 170, 110, 150, t->glow);
-        gfx_glow(-40, 250, 360, 40, 70, t->haze);
+        if (ch(t->glow, 3) > 0)
+            gfx_glow(30, -110, 170, 110, 150, t->glow);
+        if (ch(t->haze, 3) > 0)
+            gfx_glow(-40, 250, 360, 40, 70, t->haze);
     }
     if (t->sheen)
         gfx_glow(330, 170, 160, 80, 120, alpha(t->sheen, settings ? 0.8f : 1));
@@ -460,8 +626,10 @@ void theme_swatch(const Theme *t, float x, float y, float w, float h, float a)
     if (t->ink) {
         /* tema med egen palett: kontrastlist + handkontrollens fyra färger som små kännetecken */
         static const int order[4] = { THEME_SYM_TRIANGLE, THEME_SYM_CIRCLE, THEME_SYM_CROSS, THEME_SYM_SQUARE };
+        if (t->ink->dark)
+            gfx_frame(x, y, w, h, 1.0f, alpha(t->ink->border_hi, a));
         gfx_rect(x + 3, y + 3, w - 6, h - 9, alpha(COLOR_ALPHA(t->ink->panel_hi, 190), a));
-        gfx_rect(x + 3, y + h - 4, w - 22, 2, alpha(t->ink->toggle_on, a));
+        gfx_rect(x + 3, y + h - 4, w - 22, 2, alpha(theme_switch_on(t), a));
         for (int i = 0; i < 4; i++)
             gfx_rect(x + w - 17.5f + i * 4.0f, y + h - 4, 2.5f, 2, alpha(t->ink->sym[order[i]], a));
         return;

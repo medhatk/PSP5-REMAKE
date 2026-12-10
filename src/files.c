@@ -1725,7 +1725,9 @@ static void draw_icon(float x, float y, const FileEntry *e, const Theme *t, floa
 
 static void draw_check(float cx, float cy, const Theme *t, float a)
 {
-    gfx_circle(cx, cy, 6, fade(theme_toggle_on(t), a));
+    gfx_circle(cx, cy, 6, fade(theme_switch_on(t), a));
+    if (t && t->ink && t->ink->switch_on_edge)
+        gfx_ring(cx - 6.0f, cy - 6.0f, 12.0f, 12.0f, 6.0f, fade(t->ink->switch_on_edge, a));
     float xy[6] = { cx - 3, cy, cx - 1, cy + 2.2f, cx + 3, cy - 2.4f };
     u32 chk = THEME_INK(t, knob, LIGHT);
     u32 col[3] = { fade(chk, a), fade(chk, a), fade(chk, a) };
@@ -1879,11 +1881,12 @@ static void draw_menu(const Theme *t)
         for (int i = 0; i < s_menu_n; i++) {
             float ry = y + 80 + i * MENU_ROW;
             int act = s_menu_act[i];
-            u32 col = act == A_RENAME_REPLACE ? THEME_INK(t, err, DANGER) : THEME_INK(t, text, TEXT_MAIN);
-            if (i == s_menu_sel) {
-                theme_sel_box(t, x + 8, ry, w - 16, MENU_ROW - 2, 7, fade(LIGHT, 0.95f * a));
-                col = act == A_RENAME_REPLACE ? THEME_INK(t, err, RGBA(200, 50, 40, 255)) : THEME_INK(t, sel_ink, DARK);
-            }
+            int sel = (i == s_menu_sel);
+            int kind = act == A_RENAME_REPLACE ? THEME_ACT_DANGER : THEME_ACT_NEUTRAL;
+            u32 idle_ink = act == A_RENAME_REPLACE ? THEME_INK(t, err, DANGER) : THEME_INK(t, text, TEXT_MAIN);
+            u32 sel_ink = act == A_RENAME_REPLACE ? THEME_INK(t, err, RGBA(200, 50, 40, 255)) : THEME_INK(t, sel_ink, DARK);
+            theme_action_box(t, x + 8, ry, w - 16, MENU_ROW - 2, 7, kind, sel, COLOR_ALPHA(LIGHT, 242), 0, a);
+            u32 col = theme_action_ink(t, kind, sel, sel_ink, idle_ink);
             char lb[64];
             const char *label = act_label(act, lb, sizeof(lb));
             text_draw(x + 18, ry + 17, text_fit(0.58f, 0.45f, 0, w - 36, label), 0, fade(col, a), ALIGN_LEFT, label);
@@ -1905,11 +1908,12 @@ static void draw_menu(const Theme *t)
     for (int i = 0; i < s_menu_n; i++) {
         float ry = y + 26 + i * MENU_ROW;
         int act = s_menu_act[i];
-        u32 col = act == A_DELETE_YES ? THEME_INK(t, err, DANGER) : THEME_INK(t, text, TEXT_MAIN);
-        if (i == s_menu_sel) {
-            theme_sel_box(t, x + 6, ry, MENU_W - 12, MENU_ROW - 2, 7, fade(LIGHT, 0.95f * a));
-            col = act == A_DELETE_YES ? THEME_INK(t, err, RGBA(200, 50, 40, 255)) : THEME_INK(t, sel_ink, DARK);
-        }
+        int sel = (i == s_menu_sel);
+        int kind = act == A_DELETE_YES ? THEME_ACT_DANGER : THEME_ACT_NEUTRAL;
+        u32 idle_ink = act == A_DELETE_YES ? THEME_INK(t, err, DANGER) : THEME_INK(t, text, TEXT_MAIN);
+        u32 sel_ink = act == A_DELETE_YES ? THEME_INK(t, err, RGBA(200, 50, 40, 255)) : THEME_INK(t, sel_ink, DARK);
+        theme_action_box(t, x + 6, ry, MENU_W - 12, MENU_ROW - 2, 7, kind, sel, COLOR_ALPHA(LIGHT, 242), 0, a);
+        u32 col = theme_action_ink(t, kind, sel, sel_ink, idle_ink);
         char lb[64];
         const char *label = act_label(act, lb, sizeof(lb));
         text_draw(x + 16, ry + 17, text_fit(0.6f, 0.45f, 0, MENU_W - 32, label), 0, fade(col, a), ALIGN_LEFT, label);
@@ -1950,11 +1954,14 @@ static void draw_conflict(const Theme *t)
     for (int i = 0; i < n_acts; i++) {
         float ry = y + 74 + i * row_h;
         int act = acts[i];
-        u32 col = act == ACT_REPLACE ? THEME_INK(t, err, DANGER) : THEME_INK(t, text, TEXT_MAIN);
-        if (i == s_conf_sel) {
-            theme_sel_box(t, x + 8, ry, w - 16, row_h - 2, 7, LIGHT);
-            col = act == ACT_REPLACE ? THEME_INK(t, err, RGBA(200, 50, 40, 255)) : THEME_INK(t, sel_ink, DARK);
-        }
+        int sel = (i == s_conf_sel);
+        int kind = act == ACT_REPLACE                     ? THEME_ACT_DANGER
+                 : (act == ACT_MERGE || act == ACT_RENAME) ? THEME_ACT_CONFIRM
+                                                           : THEME_ACT_NEUTRAL;
+        u32 idle_ink = act == ACT_REPLACE ? THEME_INK(t, err, DANGER) : THEME_INK(t, text, TEXT_MAIN);
+        u32 sel_ink = act == ACT_REPLACE ? THEME_INK(t, err, RGBA(200, 50, 40, 255)) : THEME_INK(t, sel_ink, DARK);
+        theme_action_box(t, x + 8, ry, w - 16, row_h - 2, 7, kind, sel, LIGHT, 0, 1.0f);
+        u32 col = theme_action_ink(t, kind, sel, sel_ink, idle_ink);
         const char *label = conflict_act_label(act);
         text_draw(x + 18, ry + 16, text_fit(0.56f, 0.44f, 0, w - 36, label), 0, col, ALIGN_LEFT, label);
     }

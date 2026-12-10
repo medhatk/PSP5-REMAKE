@@ -366,9 +366,9 @@ static void fill_about(Category *c)
         info(c, cfw, sys_ark_full_version()[0] ? sys_ark_full_version() : "-");
     }
 #ifdef PSP5_ARK4
-    info(c, "PSP5 REMAKE", "1.1.0 (ARK-4)");
+    info(c, "PSP5 REMAKE", "1.1.1 (ARK-4)");
 #else
-    info(c, "PSP5 REMAKE", "1.1.0 (ARK-5)");
+    info(c, "PSP5 REMAKE", "1.1.1 (ARK-5)");
 #endif
     if (a.has_mac) {
         snprintf(v, sizeof(v), "%02X:%02X:%02X:%02X:%02X:%02X", a.mac[0], a.mac[1], a.mac[2], a.mac[3], a.mac[4], a.mac[5]);
@@ -1104,8 +1104,13 @@ static void draw_toggle(float x, float y, int on, u32 on_color, const Theme *t, 
 {
     u32 off_col = THEME_INK(t, toggle_off, RGBA(68, 79, 96, 245));
     u32 knob_on = THEME_INK(t, knob, LIGHT);
-    u32 knob_off = THEME_INK(t, knob, RGBA(208, 214, 224, 255));
+    u32 knob_off = (t && t->ink && t->ink->knob_off) ? t->ink->knob_off : THEME_INK(t, knob, RGBA(208, 214, 224, 255));
     gfx_round_rect(x, y, 26.0f, 14.0f, 7.0f, fade(on ? on_color : off_col, a));
+    if (t && t->ink) {
+        u32 edge = on ? t->ink->switch_on_edge : t->ink->switch_off_edge;
+        if (edge)
+            gfx_ring(x, y, 26.0f, 14.0f, 7.0f, fade(edge, a));
+    }
     gfx_circle(on ? x + 19.0f : x + 7.0f, y + 7.0f, 5.0f, fade(on ? knob_on : knob_off, a));
 }
 
@@ -1181,7 +1186,7 @@ static void draw_item(const Item *it, int index, float y, int selected, const Th
 {
     float right = x + width - 10.0f;
     char value[64] = "";
-    u32 on_col = shown == theme_get(0) ? RGBA(37, 99, 210, 255) : theme_toggle_on(shown);
+    u32 on_col = shown == theme_get(0) ? RGBA(37, 99, 210, 255) : theme_switch_on(shown);
     switch (it->type) {
     case IT_TOGGLE:
         draw_toggle(right - 26.0f, y + 5.5f, *it->value != 0, on_col, shown, a);
@@ -1264,18 +1269,23 @@ static void draw_item(const Item *it, int index, float y, int selected, const Th
             snprintf(value, sizeof(value), "%s", it->info);
         break;
     }
+    int is_conf = S.confirm_item == index;
+    int conf_danger = is_conf && it->type == IT_ACTION && it->action == SA_SHUTDOWN;
     float value_w = 0;
     if (value[0]) {
         float vs = text_fit(0.56f, 0.44f, 0, width * 0.55f, value);
         value_w = text_width(vs, 0, value) + 12.0f;
-        u32 col = S.confirm_item == index ? THEME_INK(shown, warn, RGBA(255, 190, 120, 255))
-                : selected                ? THEME_INK(shown, sel_ink, RGBA(240, 244, 252, 255))
-                                          : THEME_INK(shown, text_dim, RGBA(168, 180, 198, 235));
+        u32 col = conf_danger ? THEME_INK(shown, err, RGBA(240, 100, 95, 255))
+                : is_conf     ? THEME_INK(shown, warn, RGBA(255, 190, 120, 255))
+                : selected    ? THEME_INK(shown, sel_ink, RGBA(240, 244, 252, 255))
+                              : THEME_INK(shown, text_dim, RGBA(168, 180, 198, 235));
         text_draw(right, y + 16.5f, vs, 0, fade(col, a), ALIGN_RIGHT, value);
     }
     /* långa etiketter (t.ex. tyska, japanska) krymper i stället för att krocka med värdet */
     float ls = text_fit(0.58f, 0.46f, 0, right - value_w - (x + 10.0f), it->label);
-    u32 lcol = selected ? THEME_INK(shown, sel_ink, TEXT_MAIN)
+    u32 lcol = is_conf && theme_has_semantic_actions(shown)
+             ? theme_action_ink(shown, conf_danger ? THEME_ACT_DANGER : THEME_ACT_WARN, 1, TEXT_MAIN, TEXT_MAIN)
+             : selected ? THEME_INK(shown, sel_ink, TEXT_MAIN)
                         : THEME_INK(shown, text, RGBA(226, 232, 240, 240));
     text_draw(x + 10.0f, y + 16.5f, ls, 0, fade(lcol, a), ALIGN_LEFT, it->label);
 }
@@ -1369,7 +1379,13 @@ void settings_draw(void)
             int selected = i == cur_sel;
             if (selected) {
                 if (shown->ink) {
-                    theme_sel_box(shown, row_x, y, row_w, ROW_H, 7.0f, fade(LIGHT, ra));
+                    if (S.confirm_item == i && theme_has_semantic_actions(shown)) {
+                        int act_kind = (c->items[i].type == IT_ACTION && c->items[i].action == SA_SHUTDOWN)
+                                     ? THEME_ACT_DANGER : THEME_ACT_WARN;
+                        theme_action_box(shown, row_x, y, row_w, ROW_H, 7.0f, act_kind, 1, LIGHT, 0, ra);
+                    } else {
+                        theme_sel_box(shown, row_x, y, row_w, ROW_H, 7.0f, fade(LIGHT, ra));
+                    }
                 } else {
                     gfx_round_rect(row_x, y, row_w, ROW_H, 7.0f, theme_row_fill(shown, ra));
                     if (shown != theme_get(0))

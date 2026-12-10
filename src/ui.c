@@ -4994,8 +4994,8 @@ static void draw_library_tile(Ui *ui, int list_index, float x, float y, float w,
                               float focus, float card_a, float title_a, float art_a)
 {
     const Theme *t = theme_cur();
-    draw_card(ui, list_index, x, y, w, h, focus, card_a, art_a,
-              focus > 0.01f ? theme_toggle_on(t) : 0);
+    u32 fglow = (focus > 0.01f && !(t->ink && t->ink->no_glow)) ? theme_toggle_on(t) : 0;
+    draw_card(ui, list_index, x, y, w, h, focus, card_a, art_a, fglow);
     IconSlot *slot = loader_icon(list_index);
     float shown = slot && slot->state == SLOT_READY && slot->tex ? slot->shown : 0.0f;
     if (shown <= 0.02f || title_a <= 0.02f)
@@ -5422,7 +5422,7 @@ static void draw_music_grid_tile(Ui *ui, int idx, const char *key, const char *r
     float ty = y - (ts - s) * 0.5f;
     float rad = 8.0f * grow;
 
-    if (selected)
+    if (selected && !(th->ink && th->ink->no_glow))
         gfx_glow(tx, ty + 2.0f, ts, ts, 6.0f, with_alpha(theme_toggle_on(th), 0.35f * a));
     else
         gfx_glow(tx, ty + 2.0f, ts, ts, 4.0f, RGBA(0, 0, 0, (int)(75 * a)));
@@ -5620,14 +5620,15 @@ static void draw_music(Ui *ui)
     u32 panel_bg = th->ink      ? COLOR_ALPHA(th->ink->panel, (int)(242 * a))
                  : g_theme == 0 ? RGBA(18, 24, 34, (int)(238 * a))
                                 : with_alpha(th->card, 0.90f * a);
-    if (ui->music_panel_focus)
+    if (ui->music_panel_focus && !(th->ink && th->ink->no_glow))
         gfx_glow(px, py + 2.0f, pw, ph, 6.0f, with_alpha(theme_toggle_on(th), 0.28f * a));
     gfx_round_rect(px, py, pw, ph, 10.0f, border);
     gfx_round_rect(px + 1.0f, py + 1.0f, pw - 2.0f, ph - 2.0f, 9.2f, panel_bg);
     if (ui->music_panel_focus)
         gfx_ring(px - 0.5f, py - 0.5f, pw + 1.0f, ph + 1.0f, 10.5f, border);
     text_draw(px + 12.0f, py + 16.5f, 0.54f, 0, with_alpha(THEME_INK(th, text, TEXT_MAIN), a), ALIGN_LEFT, L(S_NOW_PLAYING));
-    u32 shuf_on = th->ink ? with_alpha(th->ink->sym[THEME_SYM_CROSS], a) : with_alpha(th->accent, a);
+    u32 shuf_col = th->ink ? (th->ink->switch_on ? th->ink->ok : th->ink->sym[THEME_SYM_CROSS]) : th->accent;
+    u32 shuf_on = with_alpha(shuf_col, a);
     u32 shuf_off = th->ink ? COLOR_ALPHA(th->ink->text_muted, (int)(160 * a)) : RGBA(140, 152, 172, (int)(75 * a));
     draw_shuffle(px + pw - 20.0f, py + 12.5f, g_shuffle ? shuf_on : shuf_off);
     gfx_rect(px + 10.0f, py + 25.0f, pw - 20.0f, 1.0f,
@@ -6549,7 +6550,13 @@ static void draw_cc(Ui *ui)
     float hy = lerpf(row_y[p0], row_y[p1], pf) + (row_h - ih) * 0.5f;
     gfx_glow(ix, hy + 1.0f, iw, ih, 6, RGBA(0, 0, 0, (int)(80 * e)));
     u32 sel_bg = THEME_INK(th, sel_fill, LIGHT);
-    theme_sel_box(th, ix, hy, iw, ih, 7.0f, with_alpha(sel_bg, e));
+    int cc_conf_kind = !ui->cc_confirm        ? THEME_ACT_NEUTRAL
+                     : (ui->cc_sel == CC_OFF) ? THEME_ACT_DANGER
+                                              : THEME_ACT_WARN;
+    if (ui->cc_confirm && theme_has_semantic_actions(th))
+        theme_action_box(th, ix, hy, iw, ih, 7.0f, cc_conf_kind, 1, sel_bg, 0, e);
+    else
+        theme_sel_box(th, ix, hy, iw, ih, 7.0f, with_alpha(sel_bg, e));
 
     u32 sel_fg = THEME_INK(th, sel_ink, DARK);
     u32 idle_fg = THEME_INK(th, text_inverse, LIGHT);
@@ -6561,8 +6568,11 @@ static void draw_cc(Ui *ui)
         const char *label = is_conf ? L(S_CONFIRM) : cc_label(k);
         float f = clampf(1.0f - fabsf(k - ui->cc_pos), 0.0f, 1.0f);
         u32 base_tc = mix(idle_fg, sel_fg, f);
-        if (is_conf)
-            base_tc = THEME_INK(th, err, RGBA(205, 48, 40, 255));
+        if (is_conf) {
+            base_tc = theme_has_semantic_actions(th)
+                    ? theme_action_ink(th, cc_conf_kind, 1, sel_fg, idle_fg)
+                    : THEME_INK(th, err, RGBA(205, 48, 40, 255));
+        }
         u32 tc = with_alpha(base_tc, (0.76f + 0.24f * f) * e);
         int bold = (k == ui->cc_sel);
         float max_w = iw - 22.0f;
@@ -6875,13 +6885,17 @@ static void draw_launch_confirm(Ui *ui)
     float bw = fmaxf(92.0f * scale, 32.0f * scale + ptw);
     const float bh = 25.0f * scale;
     const float bx = cx - bw * 0.5f, by = y + 111.0f * scale;
-    gfx_round_rect(bx, by, bw, bh, 9.0f * scale,
-                   COLOR_ALPHA(RGBA(24, 130, 74, 255), (int)(255 * a)));
+    u32 play_bg = (th->ink && th->ink->switch_on) ? th->ink->switch_on : RGBA(24, 130, 74, 255);
+    u32 play_fg = (th->ink && th->ink->confirm_ink) ? th->ink->confirm_ink : RGBA(255, 255, 255, 255);
+    gfx_round_rect(bx, by, bw, bh, 9.0f * scale, COLOR_ALPHA(play_bg, (int)(255 * a)));
+    if (th->ink && th->ink->confirm_edge)
+        gfx_ring(bx, by, bw, bh, 9.0f * scale, COLOR_ALPHA(th->ink->confirm_edge, (int)(255 * a)));
     float btn_x = cx - (14.0f * scale + ptw) * 0.5f;
-    theme_button(th, btn_x + 5.5f * scale, by + bh * 0.5f, 5.5f * scale, BTN_CROSS, 1,
+    theme_button(th, btn_x + 5.5f * scale, by + bh * 0.5f, 5.5f * scale,
+                 ui->confirm_circle ? BTN_CIRCLE : BTN_CROSS, 1,
                  with_alpha(LIGHT, a), with_alpha(DARK, a));
     text_draw(btn_x + 15.0f * scale, by + 17.0f * scale, 0.48f * scale, 1,
-              with_alpha(RGBA(255, 255, 255, 255), a), ALIGN_LEFT, plbl);
+              with_alpha(play_fg, a), ALIGN_LEFT, plbl);
 }
 
 static void draw_launch_transition(Ui *ui)
@@ -7516,12 +7530,14 @@ void ui_draw_standby(Ui *ui)
                      : g_theme == 0 ? RGBA(18, 24, 34, 238)
                                     : with_alpha(th->card, 0.90f);
         gfx_glow(px, py + 2.0f, pw, ph, 8.0f, RGBA(0, 0, 0, 120));
-        gfx_glow(px + 8.0f, py + 6.0f, pw - 16.0f, ph - 12.0f, 14.0f,
-                 COLOR_ALPHA(theme_toggle_on(th), 24));
+        if (!(th->ink && th->ink->no_glow)) {
+            gfx_glow(px + 8.0f, py + 6.0f, pw - 16.0f, ph - 12.0f, 14.0f,
+                     COLOR_ALPHA(theme_toggle_on(th), 24));
+        }
         gfx_round_rect(px, py, pw, ph, 10.0f, panel_bg);
 
         /* Shuffle indicator in the top-right corner of the Standby music card */
-        u32 shuf_on = th->ink ? th->ink->sym[THEME_SYM_CROSS] : th->accent;
+        u32 shuf_on = th->ink ? (th->ink->switch_on ? th->ink->ok : th->ink->sym[THEME_SYM_CROSS]) : th->accent;
         u32 shuf_off = th->ink ? COLOR_ALPHA(th->ink->text_muted, 150) : RGBA(140, 152, 172, 75);
         draw_shuffle(px + pw - 18.0f, py + 15.0f, g_shuffle ? shuf_on : shuf_off);
 
@@ -7641,15 +7657,26 @@ void ui_draw_standby(Ui *ui)
         u32 sel_fg = THEME_INK(th, sel_ink, DARK);
         u32 idle_fg = THEME_INK(th, text_inverse, LIGHT);
         u32 timer_active = THEME_INK(th, toggle_on, th->accent);
-        gfx_round_rect(cx[sel] - 20.0f, iy - 20.0f, 40.0f, 40.0f, 10.0f, with_alpha(sel_bg, pa));
+        int sb_conf_kind = !ui->sb_confirm ? THEME_ACT_NEUTRAL
+                         : (sel == 2)      ? THEME_ACT_DANGER
+                                           : THEME_ACT_WARN;
+        u32 tile_bg = sel_bg;
+        u32 tile_fg = sel_fg;
+        if (ui->sb_confirm && theme_has_semantic_actions(th)) {
+            theme_action_box(th, cx[sel] - 20.0f, iy - 20.0f, 40.0f, 40.0f, 10.0f, sb_conf_kind, 1, sel_bg, 0, pa);
+            tile_bg = (sb_conf_kind == THEME_ACT_DANGER) ? th->ink->danger_fill : th->ink->warn_fill;
+            tile_fg = theme_action_ink(th, sb_conf_kind, 1, sel_fg, idle_fg);
+        } else {
+            theme_sel_box(th, cx[sel] - 20.0f, iy - 20.0f, 40.0f, 40.0f, 10.0f, with_alpha(sel_bg, pa));
+        }
 
-        draw_screen_off_glyph(cx[0], iy, with_alpha(sel == 0 ? sel_fg : idle_fg, pa));
-        draw_cc_glyph(CC_SLEEP, cx[1], iy, with_alpha(sel == 1 ? sel_fg : idle_fg, pa),
-                      with_alpha(sel == 1 ? sel_bg : card_top, pa));
-        draw_cc_glyph(CC_OFF, cx[2], iy, with_alpha(sel == 2 ? sel_fg : idle_fg, pa),
-                      with_alpha(sel == 2 ? sel_bg : card_top, pa));
+        draw_screen_off_glyph(cx[0], iy, with_alpha(sel == 0 ? tile_fg : idle_fg, pa));
+        draw_cc_glyph(CC_SLEEP, cx[1], iy, with_alpha(sel == 1 ? tile_fg : idle_fg, pa),
+                      with_alpha(sel == 1 ? tile_bg : card_top, pa));
+        draw_cc_glyph(CC_OFF, cx[2], iy, with_alpha(sel == 2 ? tile_fg : idle_fg, pa),
+                      with_alpha(sel == 2 ? tile_bg : card_top, pa));
         draw_timer_glyph(cx[3], iy + 0.5f, 7.5f,
-                         with_alpha(sel == 3 ? sel_fg : (ui->sb_sleep_timer > 0.0f ? timer_active : idle_fg), pa));
+                         with_alpha(sel == 3 ? tile_fg : (ui->sb_sleep_timer > 0.0f ? timer_active : idle_fg), pa));
 
         char tlbl[64];
         const char *lbl;
@@ -7671,8 +7698,11 @@ void ui_draw_standby(Ui *ui)
             lbl = tlbl;
         }
         float lsz = text_fit(0.56f, 0.40f, 0, pan_w - 20.0f, lbl);
+        u32 lbl_col = THEME_INK(th, text_inverse, TEXT_MAIN);
+        if (ui->sb_confirm && theme_has_semantic_actions(th))
+            lbl_col = (sb_conf_kind == THEME_ACT_DANGER) ? th->ink->err : th->ink->warn;
         text_draw(cx_mid, pan_y + 20.0f, lsz, 0,
-                  with_alpha(THEME_INK(th, text_inverse, TEXT_MAIN), pa), ALIGN_CENTER, lbl);
+                  with_alpha(lbl_col, pa), ALIGN_CENTER, lbl);
     }
 
     /* [medhatk] Keep toasts, volume & screenshot OSD functional on top of Standby Screen, then apply entry/exit fade */

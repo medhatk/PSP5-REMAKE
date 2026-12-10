@@ -65,8 +65,19 @@ void popup_ask(const char (*lines)[96], int nlines, float line_h, const char *su
         text_draw(x + 12, y + pad + 20 + nlines * line_h, 0.56f, 0, fade(dim_fg, a), ALIGN_LEFT, sub);
     for (int k = 0; k < n; k++) {
         float ry = y + pad + text_h + k * POPUP_ITEM;
+        int is_sel = (k == sel);
+        if (theme_has_semantic_actions(th) && n == 2) {
+            int kind = (k == 0) ? THEME_ACT_CONFIRM : THEME_ACT_NEUTRAL;
+            theme_action_box(th, x + POPUP_EDGE, ry, w - 2 * POPUP_EDGE, POPUP_ITEM - 2, 7.0f,
+                             kind, is_sel, RGBA(238, 238, 242, 245), 0, a);
+            u32 col = theme_action_ink(th, kind, is_sel, th->ink->sel_ink, th->ink->text);
+            if (!is_sel)
+                col = fade(col, 0.85f);
+            text_draw(x + 16, ry + 18, text_fit(0.62f, 0.45f, 0, w - 32, labels[k]), 0, fade(col, a), ALIGN_LEFT, labels[k]);
+            continue;
+        }
         u32 col = th->ink ? th->ink->text : colors[k];
-        if (k == sel) {
+        if (is_sel) {
             popup_choice_tinted(x + POPUP_EDGE, ry, w - 2 * POPUP_EDGE, POPUP_ITEM - 2, colors[k], a);
             if (th->ink)
                 col = th->ink->sel_ink;

@@ -1617,11 +1617,12 @@ static void draw_options_menu(const Theme *th)
         else
             snprintf(lbl, sizeof(lbl), "%s", storage_filter_label());
 
-        u32 col = (act == MA_DELETE) ? THEME_INK(th, err, DANGER) : THEME_INK(th, text, TEXT_MAIN);
-        if (i == S.menu_sel) {
-            theme_sel_box(th, x + 6.0f, ry, mw - 12.0f, row_h - 2.0f, 7.0f, fade(LIGHT, 0.95f * a));
-            col = (act == MA_DELETE) ? THEME_INK(th, err, RGBA(200, 50, 40, 255)) : THEME_INK(th, sel_ink, DARK);
-        }
+        int sel = (i == S.menu_sel);
+        int kind = (act == MA_DELETE) ? THEME_ACT_DANGER : THEME_ACT_NEUTRAL;
+        u32 idle_ink = (act == MA_DELETE) ? THEME_INK(th, err, DANGER) : THEME_INK(th, text, TEXT_MAIN);
+        u32 sel_ink = (act == MA_DELETE) ? THEME_INK(th, err, RGBA(200, 50, 40, 255)) : THEME_INK(th, sel_ink, DARK);
+        theme_action_box(th, x + 6.0f, ry, mw - 12.0f, row_h - 2.0f, 7.0f, kind, sel, COLOR_ALPHA(LIGHT, 242), 0, a);
+        u32 col = theme_action_ink(th, kind, sel, sel_ink, idle_ink);
         float fs = text_fit(0.58f, 0.44f, 0, mw - 28.0f, lbl);
         text_draw(x + 14.0f, ry + 17.0f, fs, 0, fade(col, a), ALIGN_LEFT, lbl);
     }
@@ -1670,14 +1671,12 @@ static void draw_confirm_modal(const Theme *th)
     for (int i = 0; i < 2; i++) {
         float bx = x + 16.0f + i * (bw + 20.0f);
         int sel = (S.del_sel == i);
-        u32 col = (i == 0) ? THEME_INK(th, err, DANGER) : THEME_INK(th, text, TEXT_MAIN);
-        if (sel) {
-            theme_sel_box(th, bx, by, bw, bh, 7.0f, LIGHT);
-            col = (i == 0) ? THEME_INK(th, err, RGBA(195, 48, 38, 255)) : THEME_INK(th, sel_ink, DARK);
-        } else {
-            u32 idle_bg = th->ink ? th->ink->panel_alt : RGBA(48, 52, 64, 220);
-            gfx_round_rect(bx, by, bw, bh, 7.0f, idle_bg);
-        }
+        int kind = (i == 0) ? THEME_ACT_DANGER : THEME_ACT_NEUTRAL;
+        u32 idle_bg = th->ink ? th->ink->panel_alt : RGBA(48, 52, 64, 220);
+        u32 idle_ink = (i == 0) ? THEME_INK(th, err, DANGER) : THEME_INK(th, text, TEXT_MAIN);
+        u32 sel_ink = (i == 0) ? THEME_INK(th, err, RGBA(195, 48, 38, 255)) : THEME_INK(th, sel_ink, DARK);
+        theme_action_box(th, bx, by, bw, bh, 7.0f, kind, sel, LIGHT, idle_bg, 1.0f);
+        u32 col = theme_action_ink(th, kind, sel, sel_ink, idle_ink);
         text_draw(bx + bw * 0.5f, by + 18.5f, 0.58f, sel, col, ALIGN_CENTER, btns[i]);
     }
 }
