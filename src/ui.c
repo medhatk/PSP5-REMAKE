@@ -15,6 +15,7 @@
 #include <strings.h>
 #include "ui.h"
 #include "art.h"
+#include "image.h"
 #include "config.h"
 #include "preview.h"
 #include "sound.h"
@@ -700,6 +701,13 @@ static void switch_tab(Ui *ui, int tab)
             ui->sel[TAB_MEDIA] = media_sel_for_kind(2);
         if (ui->sel[TAB_MEDIA] >= nm)
             ui->sel[TAB_MEDIA] = nm - 1;
+    }
+    if (ui->tab == TAB_PICTURES && tab != TAB_PICTURES && ui->pic_tex) {
+        tex_free(ui->pic_tex);
+        ui->pic_tex = NULL;
+        ui->pic_tex_for = -1;
+        ui->pic_src_w = ui->pic_src_h = 0;
+        ui->pic_err[0] = 0;
     }
     ui->tab_prev = ui->tab;
     ui->tab = tab;
@@ -2201,9 +2209,7 @@ static void scan_pic_dir(const char *dir, const char *folder, int depth)
                     scan_pic_dir(path, ent.d_name, depth + 1);
             } else {
                 const char *dot = strrchr(ent.d_name, '.');
-                if (dot && dot != ent.d_name &&
-                    (!strcasecmp(dot, ".jpg") || !strcasecmp(dot, ".jpeg") ||
-                     !strcasecmp(dot, ".png") || !strcasecmp(dot, ".bmp")))
+                if (dot && dot != ent.d_name && img_is_supported_ext(ent.d_name))
                     add_pic(path, ent.d_name, folder, dot);
             }
         }
@@ -2304,7 +2310,7 @@ static void update_pictures(Ui *ui, const UiInput *in, float dt)
             u32 confirm = ui->confirm_circle ? PSP_CTRL_CIRCLE : PSP_CTRL_CROSS;
             if (in->pressed & confirm) {
                 if (ui->pic_tex_for == ui->pic_sel && !ui->pic_tex) {
-                    ui_toast(ui, L(S_PIC_TOO_LARGE));
+                    ui_toast(ui, ui->pic_err[0] ? ui->pic_err : L(S_PIC_TOO_LARGE));
                     sound_play(SND_ERROR);
                 } else {
                     ui->pic_viewing = 1;
@@ -2314,7 +2320,7 @@ static void update_pictures(Ui *ui, const UiInput *in, float dt)
                 }
             } else if (in->pressed & PSP_CTRL_SQUARE) {
                 if (ui->pic_tex_for == ui->pic_sel && !ui->pic_tex) {
-                    ui_toast(ui, L(S_PIC_TOO_LARGE));
+                    ui_toast(ui, ui->pic_err[0] ? ui->pic_err : L(S_PIC_TOO_LARGE));
                     sound_play(SND_ERROR);
                 } else {
                     set_pic_wallpaper(ui, s_pics[ui->pic_sel].path);
@@ -2331,13 +2337,17 @@ static void update_pictures(Ui *ui, const UiInput *in, float dt)
 
     ui->pic_still += dt;
     if (ui->pic_tex_for != ui->pic_sel && (ui->pic_still >= 0.14f || ui->pic_viewing)) {
+        ImageLoadInfo info;
         tex_free(ui->pic_tex);
-        ui->pic_tex = art_load_wallpaper(s_pics[ui->pic_sel].path);
+        ui->pic_tex = img_load_texture_file(s_pics[ui->pic_sel].path, SCREEN_W, SCREEN_H, GU_PSM_8888, &info);
         ui->pic_tex_for = ui->pic_sel;
+        ui->pic_src_w = info.src_w;
+        ui->pic_src_h = info.src_h;
+        snprintf(ui->pic_err, sizeof(ui->pic_err), "%s", info.reason);
         ui->pic_fade = 0;
         if (!ui->pic_tex && ui->pic_viewing) {
             ui->pic_viewing = 0;
-            ui_toast(ui, L(S_PIC_TOO_LARGE));
+            ui_toast(ui, ui->pic_err[0] ? ui->pic_err : L(S_PIC_TOO_LARGE));
             sound_play(SND_ERROR);
         }
     }
@@ -5873,13 +5883,25 @@ static void draw_pictures(Ui *ui)
         gfx_glow(ix, iy + 2, iw, ih, 6, RGBA(0, 0, 0, (int)(120 * a * pa)));
         gfx_tex(tx, ix, iy, iw, ih, RGBA(255, 255, 255, (int)(255 * a * pa)));
         char info[96];
-        snprintf(info, sizeof(info), "%d × %d  ·  %d / %d", tx->w, tx->h, ui->pic_sel + 1, n);
+        int rw = ui->pic_src_w > 0 ? ui->pic_src_w : tx->w;
+        int rh = ui->pic_src_h > 0 ? ui->pic_src_h : tx->h;
+        snprintf(info, sizeof(info), "%d × %d  ·  %d / %d", rw, rh, ui->pic_sel + 1, n);
         text_draw(px + pw / 2, py + ph - 14, 0.48f, 0, with_alpha(cap_col, a), ALIGN_CENTER, info);
     } else if (n > 0) {
-        if (ui->pic_tex_for == ui->pic_sel && !ui->pic_tex)
-            text_draw(bx + bw / 2, by + bh / 2, 0.52f, 0, with_alpha(dim_fg, a), ALIGN_CENTER, L(S_PIC_TOO_LARGE));
+        if (ui->pic_tex_for == ui->pic_sel && !ui->pic_tex) {
+            const char *msg = ui->pic_err[0] ? ui->pic_err : L(S_PIC_TOO_LARGE);
+            char lines[4][96];
+            int nl = text_wrap(msg, 0.48f, bw - 16.0f, lines, 4);
+            float lh = 13.0f;
+            float y0 = by + bh / 2 - (nl - 1) * lh * 0.5f;
+            for (int li = 0; li < nl; li++)
+                text_draw(bx + bw / 2, y0 + li * lh, 0.48f, 0, with_alpha(dim_fg, a), ALIGN_CENTER, lines[li]);
+        }
         char info[48];
-        snprintf(info, sizeof(info), "%d / %d", ui->pic_sel + 1, n);
+        if (ui->pic_tex_for == ui->pic_sel && ui->pic_src_w > 0 && ui->pic_src_h > 0)
+            snprintf(info, sizeof(info), "%d × %d  ·  %d / %d", ui->pic_src_w, ui->pic_src_h, ui->pic_sel + 1, n);
+        else
+            snprintf(info, sizeof(info), "%d / %d", ui->pic_sel + 1, n);
         text_draw(px + pw / 2, py + ph - 14, 0.48f, 0, with_alpha(cap_col, a), ALIGN_CENTER, info);
     }
 

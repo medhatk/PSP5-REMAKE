@@ -602,12 +602,10 @@ Texture *art_load_cover(const char *mp3_path, const char *album)
 
 /* --- egen bakgrundsbild --- */
 
-#define MAX_WALLPAPER_FILE (8 * 1024 * 1024)
-
 Texture *art_load_wallpaper(const char *file)
 {
     SceIoStat st;
-    if (!file[0] || sceIoGetstat(file, &st) < 0 || st.st_size <= 0 || st.st_size > MAX_WALLPAPER_FILE)
+    if (!file || !file[0] || sceIoGetstat(file, &st) < 0 || st.st_size <= 0)
         return NULL;
     /* cachen följer filen: ny bild med samma namn ger en ny cachefil */
     char path[256];
@@ -618,16 +616,8 @@ Texture *art_load_wallpaper(const char *file)
     if (t)
         return t;
 
-    u32 size = (u32)st.st_size;
-    void *data = malloc(size);
-    SceUID fd = data ? sceIoOpen(file, PSP_O_RDONLY, 0) : -1;
-    int got = fd >= 0 ? sceIoRead(fd, data, size) : -1;
-    if (fd >= 0)
-        sceIoClose(fd);
     Image img;
-    int ok = got == (int)size && img_decode_cover(data, size, &img, SCREEN_H);
-    free(data);
-    if (!ok)
+    if (!img_load_file(file, SCREEN_W, SCREEN_H, 1, &img, NULL))
         return NULL;
 
     /* beskär till skärmens format runt mitten och skala till skärmens storlek */
@@ -640,11 +630,11 @@ Texture *art_load_wallpaper(const char *file)
         img_free(&img);
         return NULL;
     }
-    Image crop = { cw, ch, malloc(cw * ch * 4) };
+    Image crop = { cw, ch, malloc((size_t)cw * (size_t)ch * 4u) };
     if (crop.px) {
         int x0 = (img.w - cw) / 2, y0 = (img.h - ch) / 2;
         for (int y = 0; y < ch; y++)
-            memcpy(crop.px + y * cw, img.px + (y + y0) * img.w + x0, cw * 4);
+            memcpy(crop.px + y * cw, img.px + (y + y0) * img.w + x0, (size_t)cw * 4u);
         if (fit(&crop, SCREEN_W, SCREEN_H)) {
             t = img_to_texture(&crop, GU_PSM_5650);
             if (t)

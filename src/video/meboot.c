@@ -9,7 +9,6 @@
 
 static u32 s_func;
 static unsigned s_nid;
-static int s_tried;
 static int s_cur;
 static int s_devkit;
 static unsigned s_mask;
@@ -33,9 +32,8 @@ static const char *const MODS[] = { "sceMeCodecWrapper", "sceMeCore_Driver", "sc
 
 static void resolve(void)
 {
-    if (s_tried)
+    if (s_func)
         return;
-    s_tried = 1;
     if (!launch_supported())
         return;
     s_devkit = sceKernelDevkitVersion();

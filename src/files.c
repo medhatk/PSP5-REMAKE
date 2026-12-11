@@ -19,6 +19,7 @@
 #include "theme.h"
 #include "osd.h"
 #include "art.h"
+#include "image.h"
 #include "config.h"
 #include "datetime.h"
 #include "ui.h"
@@ -1203,6 +1204,7 @@ static int vertical(const UiInput *in, float dt)
 /* --- bildvisaren: ✕ på en JPEG/PNG/BMP visar den i helskärm --- */
 
 static Texture *s_view;
+static ImageLoadInfo s_view_info;
 static int s_viewing;
 
 /* --- textvisaren: ✕ på .txt/.ini/.cfg/.log/.md --- */
@@ -1233,9 +1235,7 @@ static const char *file_ext(const FileEntry *e)
 
 static int is_image(const FileEntry *e)
 {
-    const char *dot = file_ext(e);
-    return dot && (!strcasecmp(dot, ".jpg") || !strcasecmp(dot, ".jpeg") || !strcasecmp(dot, ".png") ||
-                   !strcasecmp(dot, ".bmp"));
+    return e && e->kind == KIND_FILE && img_is_supported_ext(e->name);
 }
 
 static int is_music(const FileEntry *e)
@@ -1384,8 +1384,9 @@ static int view_load(void)
 {
     char path[MAX_PATH];
     tex_free(s_view);
+    s_view = NULL;
     join(path, sizeof(path), s_path, s_items[s_sel].name);
-    s_view = art_load_wallpaper(path);
+    s_view = img_load_texture_file(path, SCREEN_W, SCREEN_H, GU_PSM_8888, &s_view_info);
     return s_view != NULL;
 }
 
@@ -1400,9 +1401,11 @@ static void view_update(const UiInput *in)
             if (view_load()) {
                 sound_play(SND_TILE);
             } else {
+                char err_msg[128];
+                snprintf(err_msg, sizeof(err_msg), "%s", s_view_info.reason[0] ? s_view_info.reason : L(S_F_FAILED));
                 s_sel = prev;
                 view_load();
-                toast(L(S_F_FAILED));
+                toast(err_msg);
                 sound_play(SND_ERROR);
             }
             break;
@@ -1431,14 +1434,22 @@ static void view_update(const UiInput *in)
 static void view_draw(void)
 {
     const Theme *t = theme_cur();
-    if (s_view)
-        gfx_tex(s_view, 0, 0, SCREEN_W, SCREEN_H, RGBA(255, 255, 255, 255));
+    gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(8, 8, 12, 255));
+    if (s_view) {
+        float s = fminf((float)SCREEN_W / s_view->w, (float)SCREEN_H / s_view->h);
+        float w = s_view->w * s, h = s_view->h * s;
+        gfx_tex(s_view, (SCREEN_W - w) / 2, (SCREEN_H - h) / 2, w, h, RGBA(255, 255, 255, 255));
+    }
     gfx_gradient_v(0, 0, SCREEN_W, 50, RGBA(0, 0, 0, 150), RGBA(0, 0, 0, 0));
     gfx_gradient_v(0, SCREEN_H - 60, SCREEN_W, 60, RGBA(0, 0, 0, 0), RGBA(0, 0, 0, 170));
     u32 fg = THEME_INK(t, text_inverse, TEXT_MAIN);
     u32 arrow = THEME_INK(t, text_inverse, LIGHT);
-    char name[80];
-    text_ellipsis(name, sizeof(name), s_items[s_sel].shown, 0.6f, SCREEN_W - 2 * LIST_X);
+    char label[112], name[96];
+    if (s_view_info.src_w > 0 && s_view_info.src_h > 0)
+        snprintf(label, sizeof(label), "%s  (%d × %d)", s_items[s_sel].shown, s_view_info.src_w, s_view_info.src_h);
+    else
+        snprintf(label, sizeof(label), "%s", s_items[s_sel].shown);
+    text_ellipsis(name, sizeof(name), label, 0.6f, SCREEN_W - 2 * LIST_X);
     text_draw(LIST_X, 26, 0.6f, 0, fg, ALIGN_LEFT, name);
     float x = LIST_X, y = 250;
     theme_button(t, x + 6.5f, y, 6.5f, BTN_SQUARE, 1, LIGHT, DARK);
@@ -1645,7 +1656,7 @@ int files_update(const UiInput *in, float dt)
                 sound_play(SND_OPEN);
             } else {
                 /* öppna inte alternativmenyn om en bild inte gick att läsa (issue #14) */
-                toast(L(S_F_FAILED));
+                toast(s_view_info.reason[0] ? s_view_info.reason : L(S_F_FAILED));
                 sound_play(SND_ERROR);
             }
         } else if (e && is_text(e)) {
@@ -1686,7 +1697,8 @@ static u32 type_color(const char *ext)
         { "iso", RGBA(74, 112, 204, 255) }, { "cso", RGBA(74, 112, 204, 255) }, { "zso", RGBA(74, 112, 204, 255) }, { "dax", RGBA(74, 112, 204, 255) },
         { "pbp", RGBA(128, 92, 196, 255) }, { "prx", RGBA(128, 92, 196, 255) },
         { "mp3", RGBA(52, 156, 110, 255) }, { "m4a", RGBA(52, 156, 110, 255) }, { "at3", RGBA(52, 156, 110, 255) }, { "wav", RGBA(52, 156, 110, 255) },
-        { "png", RGBA(206, 128, 62, 255) }, { "jpg", RGBA(206, 128, 62, 255) }, { "bmp", RGBA(206, 128, 62, 255) },
+        { "png", RGBA(206, 128, 62, 255) }, { "jpg", RGBA(206, 128, 62, 255) }, { "jpeg", RGBA(206, 128, 62, 255) },
+        { "bmp", RGBA(206, 128, 62, 255) }, { "gif", RGBA(206, 128, 62, 255) }, { "tif", RGBA(206, 128, 62, 255) }, { "tiff", RGBA(206, 128, 62, 255) },
         { "txt", RGBA(96, 126, 150, 255) }, { "ini", RGBA(96, 126, 150, 255) }, { "cfg", RGBA(96, 126, 150, 255) },
     };
     for (unsigned i = 0; ext && i < sizeof(T) / sizeof(T[0]); i++)

@@ -11,6 +11,61 @@ typedef struct {
     u32 *px; /* ABGR, som GU */
 } Image;
 
+/* Fixed working-memory budget and hard safety ceilings for the image viewer.
+ * 4 MB peak working RAM leaves generous headroom on PSP-1000 (17 MB heap). */
+#define IMG_VIEW_MEM_BUDGET (4 * 1024 * 1024)
+#define IMG_VIEW_MAX_DIM    16384
+#define IMG_VIEW_MAX_PIXELS (100000000ULL) /* 100 MP decompression-bomb ceiling */
+
+typedef enum {
+    IMG_FMT_UNKNOWN = 0,
+    IMG_FMT_JPEG,
+    IMG_FMT_PNG,
+    IMG_FMT_BMP,
+    IMG_FMT_GIF,
+    IMG_FMT_TIFF
+} ImageFormat;
+
+typedef enum {
+    IMG_PATH_NONE = 0,
+    IMG_PATH_FULL,
+    IMG_PATH_SCALED
+} ImageDecodePath;
+
+typedef enum {
+    IMG_OK = 0,
+    IMG_ERR_IO,
+    IMG_ERR_UNSUPPORTED,
+    IMG_ERR_CORRUPT,
+    IMG_ERR_TOO_LARGE_DIM,
+    IMG_ERR_TOO_LARGE_MEM,
+    IMG_ERR_OOM
+} ImageStatus;
+
+typedef struct {
+    ImageStatus status;
+    ImageFormat format;
+    ImageDecodePath path;
+    int src_w, src_h;   /* original dimensions from file header (0 if unreadable) */
+    int dec_w, dec_h;   /* intermediate decoded dimensions */
+    int out_w, out_h;   /* final output dimensions */
+    u32 est_bytes;      /* pre-decode estimated working RAM */
+    u32 peak_bytes;     /* peak working RAM used during decode + texture creation */
+    char reason[128];   /* human-readable refusal/error message (includes dimensions) */
+} ImageLoadInfo;
+
+/* True for file extensions supported by img_load_file (JPG/JPEG/PNG/BMP/GIF/TIF/TIFF). */
+int img_is_supported_ext(const char *path);
+/* Streams an image file directly toward max_w x max_h without loading the whole file
+ * into RAM. When cover != 0, targets covering max_w x max_h (for wallpaper cropping)
+ * while staying within memory limits; otherwise fits inside max_w x max_h preserving
+ * aspect ratio. Always populates *info (when non-NULL) with status, dimensions, and
+ * human-readable reason on refusal. */
+int img_load_file(const char *path, int max_w, int max_h, int cover, Image *out, ImageLoadInfo *info);
+/* Convenience wrapper: loads with img_load_file (fit mode), creates a GU Texture in
+ * `psm` (GU_PSM_8888 or GU_PSM_5650), and frees all temporary decode buffers. */
+Texture *img_load_texture_file(const char *path, int max_w, int max_h, int psm, ImageLoadInfo *info);
+
 int img_decode_png(const void *data, u32 size, Image *out);
 /* Omslag (JPEG eller PNG, efter innehållet). JPEG skalas ner i avkodaren men blir minst
  * min_side på den kortaste sidan. */

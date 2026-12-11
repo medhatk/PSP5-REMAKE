@@ -366,9 +366,9 @@ static void fill_about(Category *c)
         info(c, cfw, sys_ark_full_version()[0] ? sys_ark_full_version() : "-");
     }
 #ifdef PSP5_ARK4
-    info(c, "PSP5 REMAKE", "1.1.1 (ARK-4)");
+    info(c, "PSP5 REMAKE", "1.1.2 (ARK-4)");
 #else
-    info(c, "PSP5 REMAKE", "1.1.1 (ARK-5)");
+    info(c, "PSP5 REMAKE", "1.1.2 (ARK-5)");
 #endif
     if (a.has_mac) {
         snprintf(v, sizeof(v), "%02X:%02X:%02X:%02X:%02X:%02X", a.mac[0], a.mac[1], a.mac[2], a.mac[3], a.mac[4], a.mac[5]);

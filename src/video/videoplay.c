@@ -1,4 +1,4 @@
-/* psp5 authentic – the video player (see videoplay.h) */
+/* the video player (see videoplay.h) */
 #include <pspkernel.h>
 #include <pspdisplay.h>
 #include <pspctrl.h>
@@ -270,7 +270,7 @@ static void do_load(VideoPlayer *v)
         release_audio_lease(v);
         return;
     }
-    VideoOpenOptions options = VIDEO_OPEN_OPTIONS_SAFE_RGB565;
+    VideoOpenOptions options = VIDEO_OPEN_OPTIONS_DEFAULT;
     if (s_active_session && s_active_session != v) {
         free(path);
         v->error_text = S_VID_BUSY;
@@ -715,8 +715,12 @@ int videoplay_update(VideoPlayer *v, u32 pressed, u32 held, int lx, int ly, floa
         return 0;
     }
     /* Validate only a short-lived view; never retain decoder storage past this update. */
-    const VideoFrame *frame = video_picture(v->vid);
-    if (frame && (!frame->data || frame->psm != GU_PSM_5650 || frame->stride < frame->w)) {
+    const VideoYuv *yuv = video_yuv(v->vid);
+    const VideoFrame *frame = yuv ? NULL : video_picture(v->vid);
+    if ((yuv && (!yuv->plane[0] || !yuv->plane[1] || !yuv->plane[2] ||
+                 yuv->w < 2 || yuv->h < 2 || yuv->ystride < yuv->w || yuv->cstride < (yuv->w + 1) / 2)) ||
+        (frame && (!frame->data || (frame->psm != GU_PSM_5650 && frame->psm != GU_PSM_8888) ||
+                   frame->stride < frame->w))) {
         v->error_text = S_VID_OUTPUT;
         v->failed = 1;
         v->busy = 1;
@@ -742,13 +746,23 @@ int videoplay_update(VideoPlayer *v, u32 pressed, u32 held, int lx, int ly, floa
 
 static void draw_video_frame(VideoPlayer *v)
 {
+    if (video_failed(v->vid))
+        return;
+    const VideoYuv *yuv = video_yuv(v->vid);
+    if (yuv) {
+        if (!yuv->plane[0] || !yuv->plane[1] || !yuv->plane[2] || yuv->w < 2 || yuv->h < 2)
+            return;
+        float k = fminf((float)SCREEN_W / yuv->w, (float)SCREEN_H / yuv->h);
+        float w = floorf(yuv->w * k + 0.5f), h = floorf(yuv->h * k + 0.5f);
+        gfx_yuv(yuv->plane[0], yuv->plane[1], yuv->plane[2], yuv->w, yuv->h, yuv->ystride, yuv->cstride,
+                floorf((SCREEN_W - w) / 2), floorf((SCREEN_H - h) / 2), w, h);
+        return;
+    }
     const VideoFrame *frame = video_picture(v->vid);
-    if (!frame || !frame->data || frame->psm != GU_PSM_5650)
+    if (!frame || !frame->data || (frame->psm != GU_PSM_5650 && frame->psm != GU_PSM_8888))
         return;
     float k = fminf((float)SCREEN_W / frame->w, (float)SCREEN_H / frame->h);
     float w = floorf(frame->w * k + 0.5f), h = floorf(frame->h * k + 0.5f);
-    if (video_failed(v->vid))
-        return;
     gfx_video_frame(frame->data, frame->w, frame->h, frame->stride, frame->psm, frame->opaque,
                     floorf((SCREEN_W - w) / 2), floorf((SCREEN_H - h) / 2), w, h);
 }

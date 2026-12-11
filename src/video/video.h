@@ -19,9 +19,14 @@ typedef struct {
     int allow_yuv;
 } VideoOpenOptions;
 
-/* The only currently supported per-session policy is MP4/H.264 software RGB565. */
+/* Conservative fallback policy: MP4/H.264 software decode with CPU RGB565 output only. */
 #define VIDEO_OPEN_OPTIONS_SAFE_RGB565 \
     { 1, 1, 0, 0, 0, 0 }
+
+/* Default MP4 policy: prefer Media Engine hardware H.264 decode, with legacy sceMpeg
+ * and software H.264 + GPU (GE) YUV fallbacks when hardware decode is unavailable. */
+#define VIDEO_OPEN_OPTIONS_DEFAULT \
+    { 1, 0, 1, 0, 1, 1 }
 
 typedef enum {
     VIDEO_OPEN_OK = 0,
@@ -53,8 +58,8 @@ void vlog(const char *fmt, ...); /* a line in ms0:/PSP5/video.log (test builds) 
 
 /* NULL when the file cannot be played (not a video the PSP can decode, damaged, bigger than 512 x 512, no memory, the PSP's decoders not there) */
 Video *video_open(const char *path);
-/* Opens one session with an explicit policy. Currently accepts only
- * VIDEO_OPEN_OPTIONS_SAFE_RGB565. Returns a specific failure status and leaves
+/* Opens one session with an explicit policy (e.g. VIDEO_OPEN_OPTIONS_DEFAULT or
+ * VIDEO_OPEN_OPTIONS_SAFE_RGB565). Returns a specific failure status and leaves
  * *out_video NULL on failure. Does not read video-opts.txt. */
 VideoOpenStatus video_open_ex(const char *path, const VideoOpenOptions *options, Video **out_video);
 void video_close(Video *v);

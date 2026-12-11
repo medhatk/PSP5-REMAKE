@@ -98,6 +98,8 @@ typedef struct {
     float pic_still;
     Texture *pic_tex;
     int pic_tex_for;     /* bildens index, -1 = ingen */
+    int pic_src_w, pic_src_h;
+    char pic_err[128];
     float pic_fade;
     int pic_viewing;     /* 1 = helskärmsvisning i Bild-fliken */
     float fs_hud;        /* auto-hide HUD timer in fullscreen image/video preview */

@@ -31,7 +31,7 @@ Optional - use PSP5 REMAKE as ARK's launcher:
   ARK_LAUNCHER/VBOOT.PBP from this zip into PSP/SAVEDATA/ARK_01234/.
 
 Music: put .mp3, .m4a or .m4b files in MUSIC (sub-folders are fine).
-MP4 videos: VIDEO, PSP/VIDEO or MP_ROOT. Pictures (.jpg, .jpeg, .png, .bmp): PICTURE, PSP/PHOTO or PSP/SCREENSHOT.
+MP4 videos: VIDEO, PSP/VIDEO or MP_ROOT. Pictures (.jpg, .jpeg, .png, .bmp, .gif, .tif, .tiff): PICTURE, PSP/PHOTO or PSP/SCREENSHOT.
 Stuck? Hold SELECT while turning on the PSP - ARK then starts the normal XMB.
 Full guide: https://github.com/medhatk/PSP5-REMAKE/blob/main/INSTALL.md
 """
@@ -50,7 +50,7 @@ Install:
   3. Start PSP5 REMAKE from Game -> System Storage.
 
 Games: ISO/CSO/ZSO in ISO; homebrew, PSN and PS1 games in PSP/GAME; music (.mp3, .m4a, .m4b) in MUSIC.
-MP4 videos: VIDEO, PSP/VIDEO or MP_ROOT. Pictures (.jpg, .jpeg, .png, .bmp): PICTURE, PSP/PHOTO or PSP/SCREENSHOT.
+MP4 videos: VIDEO, PSP/VIDEO or MP_ROOT. Pictures (.jpg, .jpeg, .png, .bmp, .gif, .tif, .tiff): PICTURE, PSP/PHOTO or PSP/SCREENSHOT.
 These folders can be on the internal storage or a Memory Stick Micro (M2).
 
 Optional - use PSP5 REMAKE as ARK's launcher:
@@ -84,7 +84,7 @@ def make(version, ark, dist, go=False):
 
 
 if __name__ == '__main__':
-    v = sys.argv[1] if len(sys.argv) > 1 else '1.1.1'
+    v = sys.argv[1] if len(sys.argv) > 1 else '1.1.2'
     make(v, 'ARK-5', 'dist')
     make(v, 'ARK-4', 'dist-ark4')
     make(v, 'ARK-5', 'dist', go=True)

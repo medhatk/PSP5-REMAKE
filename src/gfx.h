@@ -43,6 +43,12 @@ void gfx_tex_sub(const Texture *t, float sx, float sy, float sw, float sh, float
  * renderer ignore source alpha. */
 void gfx_video_frame(const void *data, int w, int h, int stride, int psm, int opaque,
                      float x, float y, float draw_w, float draw_h);
+/* Draw a decoder-owned planar 4:2:0 YUV frame on the GE (GPU) using BT.601 CLUT
+ * passes without taking or freeing its memory. Each plane must be 64-byte aligned,
+ * ystride/cstride must be 16-byte aligned and <= 512. */
+void gfx_yuv(const unsigned char *y_plane, const unsigned char *u_plane, const unsigned char *v_plane,
+             int w, int h, int ystride, int cstride,
+             float x, float y, float draw_w, float draw_h);
 /* False while a video frame is queued in the current GU list; callers must not advance its decoder yet. */
 int gfx_video_frame_update_ready(void);
 /* Finish the current list that references a video frame, then continue drawing into the same buffer. */

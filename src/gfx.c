@@ -317,6 +317,30 @@ void gfx_tex(const Texture *t, float x, float y, float w, float h, u32 tint)
     gfx_tex_sub(t, 0, 0, (float)t->w, (float)t->h, x, y, w, h, tint);
 }
 
+/* Draw a textured quad in vertical strips so wide video frames stay inside the
+ * PSP GE's 8 KB texture cache instead of thrashing on every scanline. */
+static void draw_video_strips(int w, int h, float x, float y, float draw_w, float draw_h, int strip_w)
+{
+    float u_min = 0.5f, u_max = w > 1 ? (float)w - 0.5f : 0.5f;
+    float v_min = 0.5f, v_max = h > 1 ? (float)h - 0.5f : 0.5f;
+    int n = (w + strip_w - 1) / strip_w;
+    if (n < 1 || w <= 1)
+        n = 1;
+    float span = u_max - u_min;
+    float scale = span > 0.0f ? draw_w / span : 0.0f;
+    u32 white = RGBA(255, 255, 255, 255);
+    TVert *v = sceGuGetMemory(2 * n * sizeof(TVert));
+    for (int k = 0; k < n; k++) {
+        float u0 = k == 0 ? u_min : (float)(k * strip_w);
+        float u1 = k == n - 1 ? u_max : (float)((k + 1) * strip_w);
+        float x0 = k == 0 ? x : x + (u0 - u_min) * scale;
+        float x1 = k == n - 1 ? x + draw_w : x + (u1 - u_min) * scale;
+        v[k * 2] = (TVert){ u0, v_min, white, x0, y, 0 };
+        v[k * 2 + 1] = (TVert){ u1, v_max, white, x1, y + draw_h, 0 };
+    }
+    sceGuDrawArray(GU_SPRITES, TVERT_FMT, 2 * n, 0, v);
+}
+
 /* A decoder-owned view: no Texture wrapper or memory ownership is involved. */
 void gfx_video_frame(const void *data, int w, int h, int stride, int psm, int opaque,
                      float x, float y, float draw_w, float draw_h)
@@ -343,14 +367,138 @@ void gfx_video_frame(const void *data, int w, int h, int stride, int psm, int op
     sceGuTexWrap(GU_CLAMP, GU_CLAMP);
     sceGuTexFlush();
 
-    u32 white = RGBA(255, 255, 255, 255);
-    TVert *v = sceGuGetMemory(2 * sizeof(TVert));
-    v[0] = (TVert){ 0.5f, 0.5f, white, x, y, 0 };
-    v[1] = (TVert){ w - 0.5f, h - 0.5f, white, x + draw_w, y + draw_h, 0 };
-    sceGuDrawArray(GU_SPRITES, TVERT_FMT, 2, 0, v);
+    draw_video_strips(w, h, x, y, draw_w, draw_h, psm == GU_PSM_8888 ? 32 : 64);
     s_video_frame_pending = 1;
 
     /* Match bind()'s default and force the next ordinary Texture to rebind. */
+    sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA);
+    s_bound = NULL;
+}
+
+/* BT.601 limited-range YUV420p -> RGB CLUTs at half scale (0.5x) so all additive
+ * chroma passes complete without intermediate 8-bit saturation, followed by the
+ * subtractive passes and a final 2x blend pass on the GE. */
+static u32 __attribute__((aligned(64))) s_yuv_clut_y[256];
+static u32 __attribute__((aligned(64))) s_yuv_clut_up[256];
+static u32 __attribute__((aligned(64))) s_yuv_clut_vp[256];
+static u32 __attribute__((aligned(64))) s_yuv_clut_un[256];
+static u32 __attribute__((aligned(64))) s_yuv_clut_vn[256];
+static int s_yuv_cluts_ready;
+
+static int clamp_byte(int v, int hi)
+{
+    return v < 0 ? 0 : v > hi ? hi : v;
+}
+
+static void yuv_cluts_init(void)
+{
+    if (s_yuv_cluts_ready)
+        return;
+    for (int i = 0; i < 256; i++) {
+        int y = clamp_byte((298 * (i - 16) + 256) >> 9, 140);
+        int d = i - 128;
+        int ug_p = d < 0 ? clamp_byte((-100 * d + 256) >> 9, 255) : 0;
+        int ub_p = d > 0 ? clamp_byte((516 * d + 256) >> 9, 255) : 0;
+        int vr_p = d > 0 ? clamp_byte((409 * d + 256) >> 9, 255) : 0;
+        int vg_p = d < 0 ? clamp_byte((-208 * d + 256) >> 9, 255) : 0;
+        int ug_n = d > 0 ? clamp_byte((100 * d + 256) >> 9, 255) : 0;
+        int ub_n = d < 0 ? clamp_byte((-516 * d + 256) >> 9, 255) : 0;
+        int vr_n = d < 0 ? clamp_byte((-409 * d + 256) >> 9, 255) : 0;
+        int vg_n = d > 0 ? clamp_byte((208 * d + 256) >> 9, 255) : 0;
+
+        s_yuv_clut_y[i]  = RGBA(y, y, y, 255);
+        s_yuv_clut_up[i] = RGBA(0, ug_p, ub_p, 0);
+        s_yuv_clut_vp[i] = RGBA(vr_p, vg_p, 0, 0);
+        s_yuv_clut_un[i] = RGBA(0, ug_n, ub_n, 0);
+        s_yuv_clut_vn[i] = RGBA(vr_n, vg_n, 0, 0);
+    }
+    sceKernelDcacheWritebackRange(s_yuv_clut_y, sizeof(s_yuv_clut_y));
+    sceKernelDcacheWritebackRange(s_yuv_clut_up, sizeof(s_yuv_clut_up));
+    sceKernelDcacheWritebackRange(s_yuv_clut_vp, sizeof(s_yuv_clut_vp));
+    sceKernelDcacheWritebackRange(s_yuv_clut_un, sizeof(s_yuv_clut_un));
+    sceKernelDcacheWritebackRange(s_yuv_clut_vn, sizeof(s_yuv_clut_vn));
+    s_yuv_cluts_ready = 1;
+}
+
+void gfx_yuv(const unsigned char *y_plane, const unsigned char *u_plane, const unsigned char *v_plane,
+             int w, int h, int ystride, int cstride,
+             float x, float y, float draw_w, float draw_h)
+{
+    const unsigned cache_line = 64;
+    int cw = (w + 1) / 2, ch = (h + 1) / 2;
+    if (!s_list_open || !y_plane || !u_plane || !v_plane ||
+        w < 2 || h < 2 || w > 512 || h > 512 || cw < 1 || ch < 1 ||
+        ystride < w || ystride > 512 || (ystride & 15) ||
+        cstride < cw || cstride > 512 || (cstride & 15) ||
+        ((uintptr_t)y_plane & (cache_line - 1)) ||
+        ((uintptr_t)u_plane & (cache_line - 1)) ||
+        ((uintptr_t)v_plane & (cache_line - 1)) ||
+        draw_w <= 0 || draw_h <= 0)
+        return;
+
+    yuv_cluts_init();
+
+    unsigned ybytes = ((unsigned)ystride * (unsigned)h + cache_line - 1) & ~(cache_line - 1);
+    unsigned cbytes = ((unsigned)cstride * (unsigned)ch + cache_line - 1) & ~(cache_line - 1);
+    sceKernelDcacheWritebackRange((void *)y_plane, ybytes);
+    sceKernelDcacheWritebackRange((void *)u_plane, cbytes);
+    sceKernelDcacheWritebackRange((void *)v_plane, cbytes);
+
+    s_bound = NULL;
+    sceGuEnable(GU_TEXTURE_2D);
+    sceGuTexMode(GU_PSM_T8, 0, 0, 0);
+    sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
+    sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGBA);
+    sceGuTexFilter(GU_LINEAR, GU_LINEAR);
+    sceGuTexWrap(GU_CLAMP, GU_CLAMP);
+
+    /* Pass 1: 0.5 * Y (opaque replace, initializes destination region). */
+    sceGuDisable(GU_BLEND);
+    sceGuClutLoad(32, s_yuv_clut_y);
+    sceGuTexImage(0, pow2(w), pow2(h), ystride, y_plane);
+    sceGuTexFlush();
+    draw_video_strips(w, h, x, y, draw_w, draw_h, 64);
+
+    /* Pass 2: + 0.5 * U_pos */
+    sceGuEnable(GU_BLEND);
+    sceGuBlendFunc(GU_ADD, GU_FIX, GU_FIX, 0xFFFFFFFF, 0xFFFFFFFF);
+    sceGuClutLoad(32, s_yuv_clut_up);
+    sceGuTexImage(0, pow2(cw), pow2(ch), cstride, u_plane);
+    sceGuTexFlush();
+    draw_video_strips(cw, ch, x, y, draw_w, draw_h, 64);
+
+    /* Pass 3: + 0.5 * V_pos */
+    sceGuClutLoad(32, s_yuv_clut_vp);
+    sceGuTexImage(0, pow2(cw), pow2(ch), cstride, v_plane);
+    sceGuTexFlush();
+    draw_video_strips(cw, ch, x, y, draw_w, draw_h, 64);
+
+    /* Pass 4: - 0.5 * V_neg (V plane already bound in texture cache). */
+    sceGuBlendFunc(GU_REVERSE_SUBTRACT, GU_FIX, GU_FIX, 0xFFFFFFFF, 0xFFFFFFFF);
+    sceGuClutLoad(32, s_yuv_clut_vn);
+    draw_video_strips(cw, ch, x, y, draw_w, draw_h, 64);
+
+    /* Pass 5: - 0.5 * U_neg */
+    sceGuClutLoad(32, s_yuv_clut_un);
+    sceGuTexImage(0, pow2(cw), pow2(ch), cstride, u_plane);
+    sceGuTexFlush();
+    draw_video_strips(cw, ch, x, y, draw_w, draw_h, 64);
+
+    /* Pass 6: 2x destination (dst = 1 * dst + dst * 1). */
+    sceGuDisable(GU_TEXTURE_2D);
+    sceGuBlendFunc(GU_ADD, GU_OTHER_COLOR, GU_FIX, 0, 0xFFFFFFFF);
+    {
+        u32 white = RGBA(255, 255, 255, 255);
+        CVert *v = sceGuGetMemory(2 * sizeof(CVert));
+        v[0] = (CVert){ white, x, y, 0 };
+        v[1] = (CVert){ white, x + draw_w, y + draw_h, 0 };
+        sceGuDrawArray(GU_SPRITES, CVERT_FMT, 2, 0, v);
+    }
+
+    s_video_frame_pending = 1;
+
+    /* Restore default 2D renderer state so overlays and text composite cleanly. */
+    sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
     sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA);
     s_bound = NULL;
 }

@@ -1,4 +1,4 @@
-/* psp5 authentic – the video engine (see video.h) */
+/* the video engine (see video.h) */
 #include <pspkernel.h>
 #include <psputility.h>
 #include <pspaudio.h>
@@ -17,6 +17,7 @@
 #include "h264dec.h"
 #include "unit.h"
 #include "meboot.h"
+#include "launch.h"
 #include "hwavc.h"
 #include "hwpipe.h"
 
@@ -188,6 +189,7 @@ struct Video {
     int hw_pub;           /* pictures that went to the screen since the play started (the log of the end says how many of the video's pictures there were) */
     double hw_late;       /* how late the last picture was when it was shown (for the speed control) */
     int hw_flushing;
+    int hw_fell_back; /* 1 once hw_fallback() has run: prevents loops or duplicate fallback attempts */
     int soft;     /* the pictures are made by h264dec.c: the stream is one the PSP's decoder cannot take (CAVLC, a High profile) */
     H264Dec *dec;
     int soft_up, pending;
@@ -269,6 +271,53 @@ struct Video {
 static void video_mark_failed(Video *v)
 {
     __sync_lock_test_and_set(&v->failed, 1);
+}
+
+static int is_bool_opt(int x) { return x == 0 || x == 1; }
+
+static int options_valid(const VideoOpenOptions *o)
+{
+    if (!o)
+        return 0;
+    if (!is_bool_opt(o->allow_software_h264) || !is_bool_opt(o->force_rgb565) ||
+        !is_bool_opt(o->allow_hardware_decoder) || !is_bool_opt(o->allow_pmf) ||
+        !is_bool_opt(o->allow_legacy_mpeg) || !is_bool_opt(o->allow_yuv))
+        return 0;
+    if (!o->allow_software_h264 && !o->allow_hardware_decoder && !o->allow_legacy_mpeg)
+        return 0;
+    /* force_rgb565 excludes hardware VSH decode (GU_PSM_8888) and planar YUV output. */
+    if (o->force_rgb565 && (o->allow_hardware_decoder || o->allow_yuv))
+        return 0;
+    return 1;
+}
+
+static int session_route_ok(const Video *v)
+{
+    if (!v->has_session_options)
+        return 1;
+    const VideoOpenOptions *o = &v->session_options;
+    if (v->hwd)
+        return o->allow_hardware_decoder && !o->force_rgb565 && !v->ge && v->pic.psm == GU_PSM_8888;
+    if (v->soft) {
+        if (!o->allow_software_h264)
+            return 0;
+        if (v->ge)
+            return o->allow_yuv && !o->force_rgb565;
+        return v->pic.psm == GU_PSM_5650;
+    }
+    return o->allow_legacy_mpeg && !v->ge && v->pic.psm == GU_PSM_5650;
+}
+
+static void free_hw_buffers(Video *v)
+{
+    free(v->hwbuf);
+    v->hwbuf = NULL;
+    for (int k = 1; k < 4; k++) {
+        if (v->fbuf[k] && v->fbuf[k] != v->frame)
+            free(v->fbuf[k]);
+        v->fbuf[k] = NULL;
+    }
+    v->fbuf[0] = NULL;
 }
 
 /* the PSP's decoders are loaded once, the first time a video is opened */
@@ -729,8 +778,8 @@ static void session_destroy(Video *v)
 
 static int session_create(Video *v)
 {
-    if (v->has_session_options)
-        return 0; /* session-policy videos must never enter the legacy MPEG route */
+    if (v->has_session_options && !v->session_options.allow_legacy_mpeg)
+        return 0; /* session policy forbids the legacy MPEG route */
     if (!v->ring_data || !v->mpeg_mem)
         return 0;
     crumb("session", 0, 0);
@@ -979,14 +1028,17 @@ static void hw_stop(Video *v)
  * worked; else nothing is left running and the way back (the software decoder for CAVLC, the games' library for the rest) goes on. */
 static void hw_start(Video *v)
 {
-    if (v->has_session_options)
+    if (v->has_session_options && !v->session_options.allow_hardware_decoder)
         return;
     unsigned char sps[256], pps[256], base[256];
     int sl = 0, pl = 0;
+    if (!hw_param_sets(v, sps, &sl, pps, &pl, (int)sizeof(sps))) {
+        crumb4("hw-no", 0, sl, pl, 0);
+        return;
+    }
     int can = meboot_available(); /* (looks for the function: the numbers below are only known after it) */
-    v->hw_tried = can;
-    crumbh("hw-find", meboot_nid(), (unsigned)meboot_devkit(), meboot_mask(), (unsigned)meboot_module()); /* the NID of sceMeBootStart that was found (0: none), the devkit version, which NIDs of the table the library has (bit n: entry n), the module name that found it */
-    if (!can || !hw_param_sets(v, sps, &sl, pps, &pl, (int)sizeof(sps))) {
+    if (!can && !launch_supported()) {
+        crumbh("hw-find", meboot_nid(), (unsigned)meboot_devkit(), meboot_mask(), (unsigned)meboot_module());
         crumb4("hw-no", can, sl, pl, 0);
         return;
     }
@@ -1005,6 +1057,15 @@ static void hw_start(Video *v)
     logs_step(LOG_VIDEO, "the PSP's own decoder: its modules load");
     if (hwlib_up() < 0)
         return;
+    if (!can)
+        can = meboot_available(); /* (re-check after AV codec modules are loaded) */
+    v->hw_tried = can;
+    crumbh("hw-find", meboot_nid(), (unsigned)meboot_devkit(), meboot_mask(), (unsigned)meboot_module()); /* the NID of sceMeBootStart that was found (0: none), the devkit version, which NIDs of the table the library has (bit n: entry n), the module name that found it */
+    if (!can) {
+        crumb4("hw-no", can, sl, pl, 0);
+        hwlib_down();
+        return;
+    }
     logs_step(LOG_VIDEO, "the PSP's own decoder: the Media Engine boots");
     int br = meboot_start(boot);
     crumbh("hw-boot", (unsigned)br, meboot_nid(), (unsigned)boot, (unsigned)meboot_current());
@@ -1016,7 +1077,7 @@ static void hw_start(Video *v)
     HwAvc *h = hwavc_open(sps, sl, pps, pl, mp4_nal_size(v->mp4));
     unsigned char *buf = h ? memalign(64, (size_t)(v->au_cap + 63) & ~63u) : NULL;
     unsigned char *rgb = h ? memalign(64, (size_t)FRAME_W * (size_t)((v->h + 15) & ~15) * 4) : NULL;
-    int ok = 0;
+    int ok = 0, probe_w = 0, probe_h = 0;
     if (h && buf && rgb) { /* the first samples decoded as a test (the decoder is some samples behind: the first gives no picture): every error of the library shows here, before a picture is wanted */
         void *rgbs[HWAVC_PICS] = { rgb, NULL, NULL };
         logs_step(LOG_VIDEO, "the PSP's own decoder: the first samples go in");
@@ -1029,6 +1090,8 @@ static void hw_start(Video *v)
                 break;
             if (pics > 0 && w > 0 && hh > 0) {
                 ok = 1;
+                probe_w = w;
+                probe_h = hh;
                 break;
             }
         }
@@ -1039,6 +1102,10 @@ static void hw_start(Video *v)
         v->hwd = h;
         hw_stop(v); /* (closes h) */
         return;
+    }
+    if (probe_w > 0 && probe_w <= FRAME_W && probe_h > 0 && probe_h <= 512) {
+        v->w = probe_w;
+        v->h = probe_h;
     }
     v->hwd = h;
     v->hwbuf = buf;
@@ -1052,7 +1119,7 @@ static void hw_start(Video *v)
  * again (an earlier video ended in its fatal error) */
 static int old_route_up(Video *v)
 {
-    if (v->has_session_options)
+    if (v->has_session_options && !v->session_options.allow_legacy_mpeg)
         return 0;
     if (s_poisoned)
         return -1;
@@ -1091,17 +1158,34 @@ static int old_route_up(Video *v)
 /* The PSP's own decoder is given up for good and the games' library is the way on (a stream with CABAC or B pictures: the software decoder cannot take it). No thread is running. */
 static void hw_to_old_route(Video *v)
 {
-    hw_stop(v);
-    if (v->has_session_options) {
-        v->why = "the session policy forbids the hardware and legacy MPEG routes";
+    if (v->has_session_options && !v->session_options.allow_legacy_mpeg) {
+        v->why = "the session policy forbids the legacy MPEG route";
         video_mark_failed(v);
         return;
     }
-    v->hw_err = 0;
-    v->have_pic = 0;
+#ifndef PSP5_ANY_STREAM
+    if (v->um.unsupported || (v->kind == VK_MP4 && v->um.nref > 2 && !v->um.force)) {
+        v->why = "the games' library cannot safely decode this stream";
+        video_mark_failed(v);
+        return;
+    }
+#endif
     v->soft = 0;
     v->soft_up = 0;
     v->ge = 0;
+    size_t need = (size_t)FRAME_W * 512 * 2;
+    size_t have = (size_t)FRAME_W * (size_t)((v->h + 15) & ~15) * 4;
+    if (!v->frame || have < need) {
+        free(v->frame);
+        v->frame = memalign(64, need);
+        if (!v->frame) {
+            v->why = "not enough memory for fallback video buffer";
+            video_mark_failed(v);
+            return;
+        }
+        memset(v->frame, 0, need);
+        sceKernelDcacheWritebackInvalidateRange(v->frame, (unsigned)need);
+    }
     v->pic.psm = GU_PSM_5650;
     v->pic.opaque = 0;
     v->pic.data = v->frame;
@@ -1115,33 +1199,58 @@ static void hw_to_old_route(Video *v)
 /* gives the PSP's decoder up for good and makes what the software decoder needs (no thread is running: the callers have stopped it or not started it) */
 static void hw_to_soft_now(Video *v)
 {
-    hw_stop(v);
-    v->hw_err = 0;
-    v->have_pic = 0;
+    size_t rgb_bytes = (size_t)FRAME_W * (size_t)((v->h + 15) & ~15) * 2;
+    if (v->opt_ge) {
+        free(v->frame);
+        v->frame = NULL;
+        v->pic.data = NULL;
+    } else if (!v->frame) {
+        v->frame = memalign(64, rgb_bytes);
+        if (!v->frame) {
+            v->why = "not enough memory for software fallback buffer";
+            video_mark_failed(v);
+            return;
+        }
+    }
+    v->pic.w = v->w;
+    v->pic.h = v->h;
+    v->pic.th = pow2(v->h);
     v->pic.psm = GU_PSM_5650;
     v->pic.opaque = 0;
-    if (!soft_buffers(v, (size_t)FRAME_W * (size_t)((v->h + 15) & ~15) * 2)) /* (the picture buffers the PSP's decoder had are bigger) */
+    if (!soft_buffers(v, rgb_bytes)) {
+        v->why = "not enough memory for software fallback buffers";
         video_mark_failed(v);
-    else if (!v->ge)
+    } else if (!v->ge) {
         v->pic.data = v->fbuf[0];
+    }
 }
 
-/* The decoder failed while the video played (the screen's thread calls this): the software decoder goes on from where the clock is. */
+/* The decoder failed while the video played (the screen's thread calls this): fall back once without looping or leaking the hardware decoder. */
 static void hw_fallback(Video *v, int why)
 {
+    if (!v->hwd || v->hw_fell_back)
+        return;
+    v->hw_fell_back = 1;
     crumbh("hw-fallback", (unsigned)why, (unsigned)v->n_dec, (unsigned)v->err_total, 0);
     soft_stop(v); /* (the thread first: it uses the decoder) */
-    if (v->has_session_options) {
-        v->why = "the session policy forbids hardware decoder fallback";
-        video_mark_failed(v);
-        return;
-    }
-    if (v->dec)
+    hw_stop(v);
+    free_hw_buffers(v);
+    v->hw_err = 0;
+    v->have_pic = 0;
+    int allow_soft = !v->has_session_options || v->session_options.allow_software_h264;
+    int allow_legacy = !v->has_session_options || v->session_options.allow_legacy_mpeg;
+    if (allow_soft && (v->dec || soft_prepare(v))) {
         hw_to_soft_now(v);
-    else
+    } else if (allow_legacy) {
         hw_to_old_route(v); /* (no software decoder for this stream) */
-    if (!video_failed(v))
+    } else {
+        v->why = "the hardware decoder failed and no fallback route is allowed";
+        video_mark_failed(v);
+    }
+    if (!video_failed(v)) {
+        VLOG("fallback route: soft=%d ge=%d psm=%d\n", v->soft, v->ge, v->pic.psm);
         video_play(v, (float)v->clock);
+    }
 }
 
 static Video *video_open_internal(const char *path, const VideoOpenOptions *options, VideoOpenStatus *status)
@@ -1159,14 +1268,12 @@ static Video *video_open_internal(const char *path, const VideoOpenOptions *opti
     int is_pmf = dot0 && (!strcasecmp(dot0, ".pmf") || !strcasecmp(dot0, ".psmf"));
     int is_mp4 = dot0 && !strcasecmp(dot0, ".mp4");
     if (session_policy) {
-        if (options->allow_software_h264 != 1 || options->force_rgb565 != 1 ||
-            options->allow_hardware_decoder != 0 || options->allow_pmf != 0 ||
-            options->allow_legacy_mpeg != 0 || options->allow_yuv != 0) {
+        if (!options_valid(options)) {
             if (status)
                 *status = VIDEO_OPEN_INVALID_OPTIONS;
             return NULL;
         }
-        if (!is_mp4) {
+        if (is_pmf ? !options->allow_pmf : !is_mp4) {
             if (status)
                 *status = VIDEO_OPEN_UNSUPPORTED_CONTAINER;
             return NULL;
@@ -1185,17 +1292,27 @@ static Video *video_open_internal(const char *path, const VideoOpenOptions *opti
         return NULL;
     }
     v->has_session_options = session_policy;
-    if (session_policy)
+    if (session_policy) {
         v->session_options = *options;
-    v->opt_soft = session_policy ? 1 : -1;
-    v->opt_ge = session_policy ? 0 : 1;
+        v->opt_hw = options->allow_hardware_decoder ? 1 : 0;
+        v->opt_ge = (options->allow_yuv && !options->force_rgb565) ? 1 : 0;
+        if (!options->allow_software_h264)
+            v->opt_soft = 0;
+        else if (!options->allow_hardware_decoder && !options->allow_legacy_mpeg)
+            v->opt_soft = 1;
+        else
+            v->opt_soft = -1;
+    } else {
+        v->opt_soft = -1;
+        v->opt_ge = 1;
+        v->opt_hw = 1; /* (the PSP's own decoder for a stream it may take; hw=0 in video-opts.txt leaves it out) */
+    }
     v->opt_slow = 1;
-    v->opt_hw = session_policy ? 0 : 1; /* (the PSP's own decoder for a stream it may take; hw=0 in video-opts.txt leaves it out) */
     v->speed = 1.0f;
     v->speed_min = 1.0f; /* (a video that was only opened and left has not slowed down: with 0 here its log got an entry every time) */
     const char *dot = strrchr(path, '.');
     int pmf = dot && (!strcasecmp(dot, ".pmf") || !strcasecmp(dot, ".psmf"));
-    if (session_policy && pmf) {
+    if (session_policy && pmf && !options->allow_pmf) {
         result = VIDEO_OPEN_UNSUPPORTED_CONTAINER;
         goto fail;
     }
@@ -1292,43 +1409,46 @@ static Video *video_open_internal(const char *path, const VideoOpenOptions *opti
             { crumb("open-fail", __LINE__, 0); goto fail; }
         }
         crumb4("opts", opts_n, v->opt_soft, v->opt_hw, v->opt_ge); /* bytes read from PSP5/video-opts.txt (-1: no such file), soft= (-1 = not given), hw=, ge= */
-        int hw_try = !session_policy && v->opt_hw && v->opt_soft != 1 && (v->um.hw_ok || v->um.hw_main); /* (the PSP's own decoder is the first way for a stream it may take) */
+        int hw_try = v->opt_hw && v->opt_soft != 1 && (v->um.hw_ok || v->um.hw_main); /* (the PSP's own decoder is the first way for a stream it may take) */
         if (v->opt_hw && !(v->um.hw_ok || v->um.hw_main))
             crumb4("hw-not-taken", v->um.profile, v->um.poc, v->um.cabac, v->um.nref); /* the stream is not one the PSP's own decoder is tried with: its profile, picture order type, CABAC, reference frames */
         int soft;
-        if (session_policy) {
-            soft = v->session_options.allow_software_h264;
-        } else {
 #ifdef PSP5_ANY_STREAM /* (PPSSPP takes every stream: its pictures are what the tests and the README show; soft=1 tries the software decoder there) */
-            soft = v->opt_soft == 1;
+        soft = v->opt_soft == 1;
 #else
-            soft = v->um.unsupported ? v->opt_soft != 0 : v->opt_soft == 1;
+        soft = v->um.unsupported ? v->opt_soft != 0 : v->opt_soft == 1;
 #endif
-        }
-        if (soft) { /* the PSP's decoder (the one of the games' library) cannot take the stream (CAVLC, High profile): the PSP's own decoder in its other mode, and h264dec.c as the way back for CAVLC without B pictures */
-            int sp = soft_prepare(v);
-            if (!sp && session_policy) {
-                result = v->soft_why == H264_MEMORY ? VIDEO_OPEN_OUT_OF_MEMORY : VIDEO_OPEN_UNSUPPORTED_CODEC;
-                goto fail;
-            }
-            if (!sp && !(hw_try && v->um.hw_main))
-                goto fail;
+        if (soft) { /* the games' library cannot take the stream (CAVLC, High profile): try the PSP's VSH hardware decoder first, then h264dec.c as the fallback */
             if (hw_try)
                 hw_start(v);
-            if (v->hwd)
-                v->soft = 1; /* (the PSP's own decoder runs in the thread the software decoder has) */
-            else if (!sp)
-                goto fail;
+            if (v->hwd) {
+                v->soft = 1; /* (the PSP's own decoder runs in the worker thread) */
+            } else {
+                int sp = soft_prepare(v);
+                if (!sp) {
+                    if (session_policy)
+                        result = v->soft_why == H264_MEMORY ? VIDEO_OPEN_OUT_OF_MEMORY : VIDEO_OPEN_UNSUPPORTED_CODEC;
+                    goto fail;
+                }
+            }
         }
 #ifndef PSP5_ANY_STREAM
-        else if (v->um.unsupported) { /* (soft=0) refused before the decoder sees it: a stream it cannot take gives its fatal error and breaks it for every video after */
-            crumb4("stream", v->um.nref, v->um.wmb * 1000 + v->um.hmb, v->um.cabac * 100 + v->um.weighted * 10 + v->um.to_main, v->um.nref0);
-            crumb4("unsupported", v->um.unsupported, v->um.profile, v->um.cabac, 0);
-            v->why = v->um.unsupported == 2 ? "a High profile video (8x8 transform) is not played" : "a CAVLC video that the PSP's own decoder was not asked to take";
-            goto fail;
+        else if (v->um.unsupported) { /* (soft=0) try VSH hardware decoder if allowed; otherwise refuse before the games' library sees it */
+            if (hw_try)
+                hw_start(v);
+            if (v->hwd) {
+                v->soft = 1;
+            } else {
+                crumb4("stream", v->um.nref, v->um.wmb * 1000 + v->um.hmb, v->um.cabac * 100 + v->um.weighted * 10 + v->um.to_main, v->um.nref0);
+                crumb4("unsupported", v->um.unsupported, v->um.profile, v->um.cabac, 0);
+                v->why = v->um.unsupported == 2 ? "a High profile video (8x8 transform) is not played" : "a CAVLC video that the PSP's own decoder was not asked to take";
+                if (session_policy)
+                    result = VIDEO_OPEN_UNSUPPORTED_CODEC;
+                goto fail;
+            }
         }
 #endif
-        else if (hw_try && v->um.hw_main) { /* CABAC (or B pictures): the games' library takes it, the PSP's own decoder is tried first; the games' library is the way back */
+        else if (hw_try && (v->um.hw_main || v->um.hw_ok)) { /* CABAC or B pictures (or Baseline on PSP5_ANY_STREAM): try VSH hardware decoder first; games' library is the fallback */
             hw_start(v);
             if (v->hwd)
                 v->soft = 1;
@@ -1352,13 +1472,8 @@ static Video *video_open_internal(const char *path, const VideoOpenOptions *opti
         v->why = "the picture is bigger than 512 x 512";
         goto fail;
     }
-    if (session_policy && (!v->soft || v->hwd || v->ge)) {
-        result = VIDEO_OPEN_UNSAFE_ROUTE;
-        v->why = "the file cannot use the software RGB565 decoder route";
-        goto fail;
-    }
     if (!v->soft) { /* the games' library: its modules, its memory (not touched by a video that is decoded in software or by the PSP's own decoder) */
-        if (session_policy) {
+        if (session_policy && !v->session_options.allow_legacy_mpeg) {
             result = VIDEO_OPEN_UNSAFE_ROUTE;
             v->why = "the session policy forbids the legacy MPEG route";
             goto fail;
@@ -1370,6 +1485,8 @@ static Video *video_open_internal(const char *path, const VideoOpenOptions *opti
         if (v->kind == VK_MP4 && v->um.nref > 2 && !v->um.force) {
             crumb4("old-route-refused", v->um.nref, v->um.cabac, v->um.weighted, v->um.nref0);
             v->why = "the PSP's own decoder did not take a stream with so many reference frames, and the games' library cannot play it either";
+            if (session_policy)
+                result = VIDEO_OPEN_UNSUPPORTED_CODEC;
             goto fail;
         }
 #endif
@@ -1379,16 +1496,20 @@ static Video *video_open_internal(const char *path, const VideoOpenOptions *opti
         if (!up)
             goto fail;
     }
-    /* the decoder writes whole blocks of 16 and the PSP's own library decides how far it goes: the buffer is always the biggest a video can need (512 by 512 of 16 bits), so nothing can be written past it */
+    /* the decoder writes whole blocks of 16 and the PSP's own library decides how far it goes: the buffer is always the biggest a video can need (512 by 512 of 16 bits), so nothing can be written past it.
+     * Software H.264 with GPU YUV (opt_ge) only uses planar ybuf[0..2] and skips allocating an unused RGB frame buffer. */
+    int need_frame = !(v->soft && !v->hwd && v->opt_ge);
     size_t frame_bytes = (size_t)FRAME_W * (v->hwd ? (size_t)((v->h + 15) & ~15) * 4 : 512 * 2); /* (RGBA from the PSP's own decoder, which writes whole rows of blocks of 16: no more is needed; memory is short) */
-    v->frame = memalign(64, frame_bytes);
-    if (!v->frame) {
-        result = VIDEO_OPEN_OUT_OF_MEMORY;
-        VLOG("no memory for the picture\n");
-        { crumb("open-fail", __LINE__, 0); goto fail; }
+    if (need_frame) {
+        v->frame = memalign(64, frame_bytes);
+        if (!v->frame) {
+            result = VIDEO_OPEN_OUT_OF_MEMORY;
+            VLOG("no memory for the picture\n");
+            { crumb("open-fail", __LINE__, 0); goto fail; }
+        }
+        memset(v->frame, 0, frame_bytes);
+        sceKernelDcacheWritebackInvalidateRange(v->frame, (unsigned)frame_bytes);
     }
-    memset(v->frame, 0, frame_bytes);
-    sceKernelDcacheWritebackInvalidateRange(v->frame, (unsigned)frame_bytes);
     v->pic.w = v->w;
     v->pic.h = v->h;
     v->pic.tw = FRAME_W;
@@ -1402,11 +1523,12 @@ static Video *video_open_internal(const char *path, const VideoOpenOptions *opti
         crumb("open-fail", __LINE__, 0);
         goto fail;
     }
-    if (session_policy && (!v->soft || v->hwd || v->ge || v->pic.psm != GU_PSM_5650)) {
+    if (!session_route_ok(v)) {
         result = VIDEO_OPEN_UNSUPPORTED_OUTPUT;
-        v->why = "the decoder did not provide software RGB565 output";
+        v->why = "the decoder route or output format violates the session policy";
         goto fail;
     }
+    VLOG("route: hwd=%d soft=%d ge=%d psm=%d (%dx%d)\n", v->hwd != NULL, v->soft, v->ge, v->pic.psm, v->w, v->h);
     v->pic.vram = 1; /* (the picture's memory is the engine's: gfx never frees it) */
     /* the sound: the queue and its thread, and the decoder of an MP4's AAC */
     if (v->audio_ok) {
@@ -1578,15 +1700,15 @@ const char *video_error(const Video *v)
     return v->why;
 }
 const VideoFrame *video_picture(const Video *v) { return v && !video_failed(v) && v->have_pic && !v->ge ? &v->pic : NULL; }
-int video_soft(const Video *v) { return v->soft && v->soft_up; }
-const VideoYuv *video_yuv(const Video *v) { return v->have_pic && v->ge ? &v->yuv[v->front] : NULL; }
+int video_soft(const Video *v) { return v && !v->hwd && v->soft && v->soft_up; }
+const VideoYuv *video_yuv(const Video *v) { return v && !video_failed(v) && v->have_pic && v->ge ? &v->yuv[v->front] : NULL; }
 
 int video_play(Video *v, float at)
 {
     if (!v || video_failed(v))
         return 0;
-    if (v->has_session_options && (!v->soft || v->hwd || v->ge || v->pic.psm != GU_PSM_5650)) {
-        v->why = "the session policy requires software RGB565 output";
+    if (!session_route_ok(v)) {
+        v->why = "the video decoder route violates the session policy";
         video_mark_failed(v);
         return 0;
     }
@@ -1720,7 +1842,7 @@ static void soft_publish(Video *v)
 {
     if (!v->pending)
         return;
-    if (v->has_session_options && (!v->soft || v->hwd || v->ge || v->pic.psm != GU_PSM_5650)) {
+    if (!session_route_ok(v)) {
         v->pending = 0;
         v->why = "the decoder produced a forbidden output format";
         video_mark_failed(v);
@@ -2046,8 +2168,8 @@ int video_update(Video *v, float dt)
 {
     if (!v)
         return 0;
-    if (v->has_session_options && (!v->soft || v->hwd || v->ge || v->pic.psm != GU_PSM_5650)) {
-        v->why = "the session policy requires software RGB565 output";
+    if (!session_route_ok(v)) {
+        v->why = "the video decoder route violates the session policy";
         video_mark_failed(v);
         return 0;
     }
@@ -2102,9 +2224,9 @@ int video_update(Video *v, float dt)
         }
         int shown = 0, r = v->rdy;
         if (r >= 0) {
-            if (v->has_session_options && (!v->fbuf[r] || v->pic.psm != GU_PSM_5650)) {
+            if (v->has_session_options && ((!v->ge && !v->fbuf[r]) || (v->ge && !v->ybuf[r]) || !session_route_ok(v))) {
                 v->rdy = -1;
-                v->why = "the software decoder did not produce RGB565 output";
+                v->why = "the video decoder produced an invalid output buffer";
                 video_mark_failed(v);
                 return 0;
             }
@@ -2119,7 +2241,7 @@ int video_update(Video *v, float dt)
             v->ended = 1;
         return shown;
     }
-    if (v->has_session_options) {
+    if (v->has_session_options && !v->session_options.allow_legacy_mpeg) {
         v->why = "the session policy blocked entry to sceMpegAvcDecode";
         video_mark_failed(v);
         return 0;

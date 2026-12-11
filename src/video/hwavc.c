@@ -206,7 +206,8 @@ HwAvc *hwavc_open(const unsigned char *sps, int sps_len, const unsigned char *pp
     if (!s_ddr)
         s_ddr = memalign(DDR_ALIGN, DDR_SIZE);
     L("hwo-ddr", (unsigned)(uintptr_t)s_ddr, 0, 0, 0);
-    h->ps = memalign(64, (size_t)(sps_len + pps_len + 63) & ~63u);
+    size_t ps_bytes = ((size_t)sps_len + (size_t)pps_len + 63u) & ~63u;
+    h->ps = memalign(64, ps_bytes);
     h->au = memalign(64, 64);
     if (!s_ddr || !h->ps || !h->au) {
         L("hwo-memory", 0, 0, 0, 0);
@@ -215,6 +216,7 @@ HwAvc *hwavc_open(const unsigned char *sps, int sps_len, const unsigned char *pp
     }
     memcpy(h->ps, sps, (size_t)sps_len);
     memcpy(h->ps + sps_len, pps, (size_t)pps_len);
+    sceKernelDcacheWritebackRange(h->ps, (unsigned)ps_bytes);
     h->sps_len = sps_len;
     h->pps_len = pps_len;
     h->nal_prefix = nal_prefix;
