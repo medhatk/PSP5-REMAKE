@@ -30,6 +30,7 @@
 #include "info.h"
 #include "lastplayed.h"
 #include "savedata.h"
+#include "homeplugin.h"
 
 PSP_MODULE_INFO("PSP5_REMAKE", PSP_MODULE_USER, 0, 1); /* [medhatk] Renamed module info for PSP5 REMAKE */
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
@@ -638,6 +639,7 @@ int main(int argc, char *argv[])
         delete_dir_files(s_cache_dir); /* en trasig cachefil ska inte kunna stoppa starten */
         sound_skip_boot();
     }
+    homeplugin_sync(); /* keep psp5_home.prx, home.cfg, and umd runlevel synced when enabled */
 
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
@@ -904,6 +906,8 @@ int main(int argc, char *argv[])
             sound_wait(700);      /* låt startljudet klinga ut */
             app_stop(&list, &ui); /* frigör allt minne innan spelet laddas */
             start_confirmed();    /* ett spel som hänger sig räknas inte mot psp5 */
+            if (g_ingame_home)
+                homeplugin_write_cfg();
             set_ingame_mark();
             launch_entry(&chosen);
             /* hit kommer vi bara om starten misslyckades */

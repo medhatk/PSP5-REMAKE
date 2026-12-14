@@ -31,6 +31,7 @@ unsigned char g_backdrop_fx = 3;
 unsigned char g_btn_triangle; /* 0 = Search (default), 1 = Settings, 2 = Off */
 unsigned char g_btn_start;    /* 0 = Quick Settings (default), 1 = Launch, 2 = Off */
 unsigned char g_btn_select;   /* 0 = Categories (default), 1 = Music */
+unsigned char g_ingame_home;  /* 1 = psp5_home.prx enabled in PLUGINS.TXT (synced at runtime) */
 char g_wallpaper[192];
 
 int config_has_cc_shortcut(unsigned char control_center, unsigned char btn_triangle)

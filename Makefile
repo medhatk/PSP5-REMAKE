@@ -2,7 +2,7 @@
 TARGET = psp5
 OBJS = src/main.o src/scan.o src/sfo.o src/iso.o src/launch.o \
        src/gfx.o src/image.o src/art.o src/loader.o src/ui.o \
-       src/arkcfg.o src/plugins.o src/system.o src/settings.o src/testrun.o src/sound.o src/lang.o src/config.o src/boot.o src/music.o src/umd.o src/theme.o src/osd.o src/files.o src/preview.o src/m4a.o src/datetime.o src/info.o src/lastplayed.o src/savedata.o src/ark4stub.o \
+       src/arkcfg.o src/plugins.o src/system.o src/settings.o src/testrun.o src/sound.o src/lang.o src/config.o src/boot.o src/music.o src/umd.o src/theme.o src/osd.o src/files.o src/preview.o src/m4a.o src/datetime.o src/info.o src/lastplayed.o src/savedata.o src/homeplugin.o src/ark4stub.o \
        src/video/video.o src/video/mp4.o src/video/mpegps.o src/video/h264sei.o src/video/unit.o src/video/aac.o src/video/downmix.o src/video/tscale.o \
        src/video/h264dec.o src/video/h264rec.o src/video/h264lf.o src/video/meboot.o src/video/hwavc.o src/video/hwpipe.o src/video/mpegvsh.o src/video/videomem.o src/video/logs.o src/video/popup.o src/video/videoplay.o
 

@@ -56,6 +56,7 @@ extern unsigned char g_backdrop_fx;
 extern unsigned char g_btn_triangle;
 extern unsigned char g_btn_start;
 extern unsigned char g_btn_select;
+extern unsigned char g_ingame_home;
 extern char g_wallpaper[192];
 
 void config_load(const char *data_dir);

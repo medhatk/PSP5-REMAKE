@@ -162,3 +162,84 @@ int plugins_save(void)
     }
     return ok;
 }
+
+int plugins_is_enabled_by_name(const char *filename)
+{
+    if (!filename || !filename[0])
+        return 0;
+    for (int i = 0; i < s_count; i++) {
+        if (!strcasecmp(s_plugins[i].name, filename) && s_plugins[i].on)
+            return 1;
+    }
+    return 0;
+}
+
+static int dir_exists_local(const char *path)
+{
+    SceUID d = sceIoDopen(path);
+    if (d < 0)
+        return 0;
+    sceIoDclose(d);
+    return 1;
+}
+
+int plugins_set_entry(const char *ark_dir, const char *runlevel, const char *prx_path, int on)
+{
+    if (!runlevel || !prx_path || !prx_path[0])
+        return 0;
+    plugins_load(ark_dir);
+    const char *base = strrchr(prx_path, '/');
+    base = base ? base + 1 : prx_path;
+
+    int found = 0;
+    char want_line[LINE_LEN];
+    snprintf(want_line, sizeof(want_line), "%s, %s, %s", runlevel, prx_path, on ? "on" : "off");
+    for (int i = 0; i < s_count; i++) {
+        if (strcasecmp(s_plugins[i].name, base) != 0)
+            continue;
+        found = 1;
+        s_plugins[i].on = on ? 1 : 0;
+        PluginFile *f = &s_files[s_plugins[i].file];
+        if (on && strcmp(f->lines[s_plugins[i].line], want_line) != 0) {
+            snprintf(f->lines[s_plugins[i].line], LINE_LEN, "%s", want_line);
+            f->dirty = 1;
+        }
+    }
+    if (found) {
+        int ok = plugins_save();
+        plugins_load(ark_dir);
+        return ok;
+    }
+    if (!on)
+        return 1;
+
+    /* Not present yet: append to existing PLUGINS.TXT or create one in ARK dir / SEPLUGINS. */
+    if (s_file_count > 0 && s_files[0].count < MAX_LINES) {
+        PluginFile *f = &s_files[0];
+        snprintf(f->lines[f->count++], LINE_LEN, "%s, %s, on", runlevel, prx_path);
+        f->dirty = 1;
+        int ok = plugins_save();
+        plugins_load(ark_dir);
+        return ok;
+    }
+
+    char path[200];
+    if (ark_dir && ark_dir[0] && dir_exists_local(ark_dir)) {
+        snprintf(path, sizeof(path), "%sPLUGINS.TXT", ark_dir);
+    } else {
+        char se_dir[32];
+        snprintf(se_dir, sizeof(se_dir), "%s/SEPLUGINS", PSP5_ROOT);
+        sceIoMkdir(se_dir, 0777);
+        snprintf(path, sizeof(path), "%s/PLUGINS.TXT", se_dir);
+    }
+
+    char line[LINE_LEN];
+    int len = snprintf(line, sizeof(line), "%s, %s, on\n", runlevel, prx_path);
+    SceUID fd = sceIoOpen(path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
+    if (fd < 0)
+        return 0;
+    int wr = sceIoWrite(fd, line, len);
+    sceIoClose(fd);
+    plugins_load(ark_dir);
+    return wr == len;
+}

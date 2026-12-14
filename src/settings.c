@@ -19,6 +19,7 @@
 #include "theme.h"
 #include "osd.h"
 #include "datetime.h"
+#include "homeplugin.h"
 #include "ui.h" /* bilderna i PICTURE */
 
 #define TITLE_Y     50.0f
@@ -325,6 +326,8 @@ static void set_button_assign(int opt)
 {
     s_psp_circle = sys_set_confirm_is_circle(opt) ? 1 : 0;
     s_confirm_circle = s_psp_circle;
+    if (g_ingame_home)
+        homeplugin_write_cfg();
 }
 
 static const char *model_name(void)
@@ -548,6 +551,8 @@ static void build(int rebuild)
     c->items[c->count - 1].own = 1;
     choice(c, L(S_UI_SOUND_VOL), &g_sound_vol, OPT_SOUND_VOL, N(OPT_SOUND_VOL));
     c->items[c->count - 1].own = 1;
+    toggle(c, L(S_INGAME_HOME), &g_ingame_home);
+    c->items[c->count - 1].own = 1;
 
     c = &s_cats[CAT_PERF];
     c->name = L(S_CAT_PERF);
@@ -666,6 +671,7 @@ void settings_open(void)
     snprintf(path, sizeof(path), "%sSETTINGS.TXT", sys_ark_dir());
     arkcfg_load(path);
     plugins_load(sys_ark_dir());
+    g_ingame_home = plugins_is_enabled_by_name(HOME_PRX_FILENAME) ? 1 : 0;
     load_walls();
     build(0);
     memset(&S, 0, sizeof(S));
@@ -677,6 +683,8 @@ static void flush_dirty(void)
     if (S.own_dirty) {
         snprintf(g_wallpaper, sizeof(g_wallpaper), "%s", s_wall_sel ? s_wall_path[s_wall_sel - 1] : "");
         config_save(PSP5_DATA_DIR); /* ljud och språk gäller direkt, ingen omstart */
+        if (g_ingame_home)
+            homeplugin_write_cfg();
     }
     if (S.cfw_dirty) {
         char path[200];
@@ -687,6 +695,11 @@ static void flush_dirty(void)
         for (int i = 0; i < plugins_count(); i++)
             plugins_get(i)->on = s_plugin_on[i];
         plugins_save();
+        g_ingame_home = plugins_is_enabled_by_name(HOME_PRX_FILENAME) ? 1 : 0;
+        if (g_ingame_home) {
+            homeplugin_deploy_prx();
+            homeplugin_write_cfg();
+        }
     }
     S.cfw_dirty = S.plugins_dirty = S.own_dirty = 0;
     S.save_timer = 0;
@@ -861,6 +874,16 @@ int settings_update(const UiInput *in, float dt)
                 snprintf(S.toast, sizeof(S.toast), "%s", L(S_KEEP_ONE_MEDIA));
                 S.toast_time = 2.0f;
                 sound_play(SND_ERROR);
+            } else if (it->value == &g_ingame_home) {
+                if (S.plugins_dirty)
+                    flush_dirty();
+                int want = !g_ingame_home;
+                if (homeplugin_set_enabled(want)) {
+                    build(0);
+                    sound_play(g_ingame_home ? SND_TOGGLE : SND_TOGGLE_OFF);
+                } else {
+                    sound_play(SND_ERROR);
+                }
             } else {
                 *it->value = !*it->value;
                 mark_dirty(it);

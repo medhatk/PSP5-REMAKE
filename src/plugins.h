@@ -18,4 +18,9 @@ Plugin *plugins_get(int i);
 /* Skriver tillbaka ändrade filer – bara på/av-fältet ändras. */
 int plugins_save(void);
 
+/* Returns 1 if a plugin matching filename (e.g. "psp5_home.prx") is enabled in loaded PLUGINS.TXT. */
+int plugins_is_enabled_by_name(const char *filename);
+/* Enables or disables a plugin entry across PLUGINS.TXT, adding it cleanly if missing when on=1. */
+int plugins_set_entry(const char *ark_dir, const char *runlevel, const char *prx_path, int on);
+
 #endif
