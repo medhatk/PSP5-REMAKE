@@ -108,7 +108,7 @@ Pressing ✕ starts the game the same way ARK's own menu does, so updates, patch
 PS1 games all work (you can toggle the pre-launch confirmation dialog or map START to launch in *Settings → Customization*). Before a game launches psp5 shuts itself down completely and frees all of its memory,
 so the game gets the whole PSP.
 
-**Settings** is laid out like the PS5's settings pages with a scrollable category sidebar. Alongside **PSP5 REMAKE** and **Theme**, a dedicated **Customization** category lets you show or hide top-bar tabs (**Apps**, **Library**, **Media**), toggle individual **Media Sections** (**Music**, **Pictures**, **Videos**), remap **Button Shortcuts** (`△`, `START`, `SELECT`), toggle **Launch Confirmation** and **Reduce Motion**, configure **Backdrop Effects** (*Waves*, *Watermark*, or *Off*), and adjust **UI Sound Volume** (`Off` to `100%`). From **System** you can adjust screen
+**Settings** is laid out like the PS5's settings pages with a scrollable category sidebar. Alongside **PSP5 REMAKE** and **Theme**, a dedicated **Customization** category lets you show or hide top-bar tabs (**Apps**, **Library**, **Media**), toggle individual **Media Sections** (**Music**, **Pictures**, **Videos**), remap **Button Shortcuts** (`△`, `START`, `SELECT`), toggle **Launch Confirmation**, **Charging animation**, **In-Game HOME Menu**, and **Reduce Motion**, configure **Backdrop Effects** (*Waves*, *Watermark*, or *Off*), and adjust **UI Sound Volume** (`Off` to `100%`). From **System** you can adjust screen
 brightness, sound volume, Cross/Circle confirm button assignment, USB mode, Date & Time display format, 12-hour/24-hour
 clock selection, Daylight Saving offset, and a full System Information page with PSP model, nickname, ARK version, MAC address,
 free RAM, and battery health/temperature/voltage; you can also change ARK's CFW options (CPU speed, extra memory, caches,
@@ -140,10 +140,24 @@ A few other things I cared about:
 - **It keeps the list tidy.** The same game twice (same game ID and title, for example as both ISO and CSO)
   shows up once; turn *Hide duplicates* off in *Settings → Customization* to see every copy. Square PSP minis icons
   are centred instead of stretched.
-- **It shows the volume.** Press the volume buttons anywhere in psp5 and a PS5-style bar slides in at the top,
+- **It shows the volume and charging feedback.** Press the volume buttons anywhere in psp5 and a PS5-style bar slides in at the top,
   with the level and a crossed-out speaker when the sound is off. While the PSP charges, the battery icon fills up
-  in a loop next to a little lightning bolt. *Settings → Customization → Battery* can also show the percentage or the
-  time left next to it.
+  in a loop next to a little lightning bolt, and plugging in a charger triggers a centered **charging halo animation**
+  with a sweeping battery percentage ring, lightning bolt, and synthesized chime. If the screen is off (idle screen-off
+  or Standby Pocket mode), connecting a charger briefly wakes the display to show the halo and turns it back off once
+  finished; unplugging early fades it out smoothly, and debounce/cooldown guards prevent false triggers on sleep resume
+  or loose DC jacks. It respects *Reduce Motion* and matte no-glow themes, and can be toggled under
+  *Settings → Customization → Charging animation*. *Settings → Customization → Battery* can also show the percentage or
+  the time left next to the top-bar battery icon.
+- **It has an optional themed In-Game HOME Menu.** Turn on *Settings → Customization → In-Game HOME Menu* (off by
+  default) to deploy the bundled lightweight kernel plugin (`PSP5/psp5_home.prx`) and automatically register it under
+  ARK's `game` runlevel in `PLUGINS.TXT` (with zero `flash0` writes). Pressing **HOME** inside PSP games
+  (UMD/ISO/CSO/ZSO/PSN) or homebrew cleanly freezes game threads, mutes hardware audio while paused to avoid DMA buzz,
+  and displays a centered modal card styled after your active PSP5 theme (dark or light), language, confirm button
+  assignment, clock format, and battery display mode. From the overlay you can **Resume Game** (confirm, back, or
+  **HOME**), **Exit to PSP5** / **Quit Game**, or adjust live screen **Brightness** with ← / → while viewing the game's
+  title, DISC ID, time, and battery level. The plugin automatically skips XMB/VSH, PS1/POPS, Recovery, CFW flashers,
+  and PSP5 itself, and turning the toggle off cleanly disables its `PLUGINS.TXT` entry.
 - **It has a file manager**, like ARK's own launcher: *Settings → Power and USB → File manager* (or from Control Center).
   Browse the Memory Stick (`ms0:`) and internal storage (`ef0:` on PSP Go), mark files with □, and copy, move, rename,
   delete or create new folders from the △ menu. JPEG, PNG, and BMP files can be previewed in the file manager
@@ -175,10 +189,11 @@ A few other things I cared about:
 
 PSP5 REMAKE builds on 08Weber's psp5 project. Fork additions include the Apps tab, Media hub and MP4 player,
 a dedicated Customization category (visible tabs and media sections, remappable button shortcuts, launch confirmation,
-backdrop effects, Reduce Motion, and UI sound volume), expanded system settings, Control Center and Standby Screen
-enhancements (Auto Standby, Pocket Screen-Off mode, and Sleep Timer), game Information and Saved Data
-management, single-game categories, and safer file operations. It also adds PSP5 REMAKE startup branding,
-additional themes including the PlayStation 30th Anniversary theme, and updated game card artwork and previews.
+charging halo animation & chime, optional themed **In-Game HOME Menu** kernel plugin, backdrop effects, Reduce Motion,
+and UI sound volume), expanded system settings, Control Center and Standby Screen enhancements (Auto Standby, Pocket
+Screen-Off mode, and Sleep Timer), game Information and Saved Data management, single-game categories, and safer file
+operations. It also adds PSP5 REMAKE startup branding, additional themes including the PlayStation 30th Anniversary
+theme, and updated game card artwork and previews.
 
 ## Installing
 
@@ -203,7 +218,7 @@ Everything you need to get PSP5 REMAKE onto your PSP – as a normal app or as A
 | any button | skip the startup screen |
 | ○ | back |
 | SELECT | categories by default (remappable to Music in *Customization → Button Shortcuts*) · switch Albums / Folders in Music · Screen-Off mode in Standby |
-| HOME | Control Center: music, screenshot, sleep, Standby Screen, USB, files, settings, XMB, restart, power off |
+| HOME | Control Center: music, screenshot, sleep, Standby Screen, USB, files, settings, XMB, restart, power off · in-game: opens PSP5 In-Game HOME Menu when enabled in *Customization* |
 | ♪ or L + R + START | take a screenshot (PNG in `PICTURE/PSP5`) |
 
 If something ever goes wrong, hold **SELECT** while the PSP boots – ARK then skips its settings and you land
