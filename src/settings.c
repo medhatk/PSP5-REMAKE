@@ -543,6 +543,8 @@ static void build(int rebuild)
     c->items[c->count - 1].own = 1;
     choice(c, L(S_BATTERY), &g_battery, OPT_BATTERY, 3);
     c->items[c->count - 1].own = 1;
+    toggle(c, L(S_CHARGE_FX), &g_charge_fx);
+    c->items[c->count - 1].own = 1;
     toggle(c, L(S_BOOT_ANIM), &g_boot_anim);
     c->items[c->count - 1].own = 1;
     choice(c, L(S_BACKDROP_FX), &g_backdrop_fx, OPT_BACKDROP_FX, N(OPT_BACKDROP_FX));

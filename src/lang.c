@@ -922,6 +922,9 @@ static const char *const T[S_COUNT][NL] = {
                          "Перезапустить игру", "ゲームを再起動" },
     [S_HOME_MUTED] = { "Muted", "Ljud av", "Stumm", "Muet", "Silencio", "Muto", "Gedempt",
                        "Sem som", "Без звука", "ミュート" },
+    [S_CHARGE_FX] = { "Charging animation", "Laddningsanimation", "Ladeanimation", "Animation de charge",
+                      "Animación de carga", "Animazione di ricarica", "Oplaadanimatie", "Animação de carregamento",
+                      "Анимация зарядки", "充電アニメーション" },
 };
 
 static const char *const NAMES[LANG_COUNT] = { "", "English", "Svenska", "Deutsch", "Français", "Español",

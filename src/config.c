@@ -14,6 +14,7 @@ unsigned char g_control_center = 1;
 unsigned char g_hide_dupes = 1;
 unsigned char g_all_games;
 unsigned char g_battery;
+unsigned char g_charge_fx = 1;
 unsigned char g_previews;
 unsigned char g_shuffle;
 unsigned char g_screen_off;
@@ -82,6 +83,8 @@ void config_load(const char *data_dir)
             g_all_games = p[9] != '0';
         if ((p = strstr(buf, "battery=")) && p[8] >= '0' && p[8] <= '2')
             g_battery = p[8] - '0';
+        if ((p = strstr(buf, "charge_fx=")))
+            g_charge_fx = p[10] != '0';
         if ((p = strstr(buf, "previews=")))
             g_previews = p[9] != '0';
         if ((p = strstr(buf, "shuffle=")))
@@ -148,7 +151,7 @@ void config_save(const char *data_dir)
                      "sound=%d\nsoundvol=%d\nbootanim=%d\nlang=%s\ntheme=%s\nthemeart=%d\nhidedupes=%d\nallgames=%d\nbattery=%d\n"
                      "previews=%d\nshuffle=%d\nscreenoff=%d\nautosleep=%d\nautostandby=%d\ncontrol_center=%d\ndst=%d\ndatefmt=%d\ntimefmt=%d\n"
                      "tab_apps=%d\ntab_library=%d\ntab_media=%d\nmedia_music=%d\nmedia_pictures=%d\nmedia_videos=%d\n"
-                     "launch_confirm=%d\nreduce_motion=%d\nbackdrop_fx=%d\nbtn_triangle=%d\nbtn_start=%d\nbtn_select=%d\nwallpaper=%s\n",
+                     "launch_confirm=%d\nreduce_motion=%d\nbackdrop_fx=%d\nbtn_triangle=%d\nbtn_start=%d\nbtn_select=%d\ncharge_fx=%d\nwallpaper=%s\n",
                      g_sound_on ? 1 : 0, g_sound_vol <= 10 ? g_sound_vol : 10, g_boot_anim ? 1 : 0, lang_code(g_lang_setting), theme_cur()->code,
                      g_theme_art ? 1 : 0, g_hide_dupes ? 1 : 0, g_all_games ? 1 : 0, g_battery, g_previews ? 1 : 0,
                      g_shuffle ? 1 : 0, g_screen_off, g_auto_sleep, g_auto_standby <= 3 ? g_auto_standby : 0, g_control_center ? 1 : 0,
@@ -162,6 +165,7 @@ void config_save(const char *data_dir)
                      g_btn_triangle <= 2 ? g_btn_triangle : 0,
                      g_btn_start <= 2 ? g_btn_start : 0,
                      g_btn_select <= 1 ? g_btn_select : 0,
+                     g_charge_fx ? 1 : 0,
                      g_wallpaper);
     SceUID fd = sceIoOpen(path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
     if (fd >= 0) {

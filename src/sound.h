@@ -28,6 +28,7 @@ typedef enum {
     SND_LAUNCH,     /* launch game / app */
     SND_ERROR,      /* error / negative */
     SND_BOOT,       /* boot / wake startup sound */
+    SND_CHARGE,     /* charger connected chime */
     SND_COUNT
 } SoundId;
 

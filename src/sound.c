@@ -166,6 +166,8 @@ void sound_term(void)
 static u32 cooldown_us(SoundId id)
 {
     switch (id) {
+    case SND_CHARGE:
+        return 500000u;
     case SND_VOLUME:
         return 90000u;
     case SND_MOVE:
@@ -276,7 +278,7 @@ void sound_dump(const char *dir)
         "move", "tile", "bumper", "swipe", "select", "back", "toggle", "toggle_off",
         "slider_up", "slider_dn", "open", "close", "side_in", "side_out",
         "detail_in", "detail_out", "type", "toast", "msg_toast", "volume",
-        "music_act", "launch", "error", "boot"
+        "music_act", "launch", "error", "boot", "charge"
     };
     sceIoMkdir(dir, 0777);
     for (int i = 0; i < SND_COUNT; i++) {

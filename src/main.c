@@ -258,6 +258,7 @@ static void sleep_and_wake(Ui *ui, int in_settings)
     if (ui->video_player && wake_event)
         videoplay_woke(ui->video_player);
     ui_replay_intro(ui);
+    osd_power_resync();
     preview_pause(in_settings); /* i inställningarna förblir den pausad */
 }
 
@@ -520,6 +521,7 @@ static int standby_mode(EntryList *list, Ui *ui, u32 *old)
     int result = SB_NONE;
     int leaving = 0;
     int sb_dark = 0; /* 0 = screen on, 1 = hardware backlight/LCD off (ARK), 2 = software black fallback */
+    int sb_charge_wake = 0; /* 1 = temporarily woke from Pocket Mode to show charging halo */
     u64 last = sceKernelGetSystemTimeWide();
     u64 last_awake = last;
     UiInput in = { 0, *old, 128, 128 };
@@ -539,9 +541,28 @@ static int standby_mode(EntryList *list, Ui *ui, u32 *old)
         if (dt > 0.05f)
             dt = 0.05f;
         osd_update(dt);
+        int chg_wake = osd_take_charge_wake();
         if (now - last_awake >= 1000000ULL) {
             sys_keep_awake();
             last_awake = now;
+        }
+
+        if (sb_dark && chg_wake) {
+            if (sb_dark == 1)
+                sys_display(1);
+            sb_dark = 0;
+            sb_charge_wake = 1;
+            ui->sb_idle = 0.0f;
+        }
+        if (sb_charge_wake) {
+            int sb_active = (in.held & ~PSP_CTRL_HOLD) || in.lx < 60 || in.lx > 196 || in.ly < 60 || in.ly > 196;
+            if (sb_active) {
+                sb_charge_wake = 0;
+            } else if (!osd_charge_active()) {
+                sb_charge_wake = 0;
+                sb_dark = sys_display(0) ? 1 : 2;
+                continue;
+            }
         }
 
         /* [medhatk] Pocket / Screen-Off mode: keep blind music controls & sleep timer alive with 0% GPU rendering */
@@ -673,6 +694,7 @@ int main(int argc, char *argv[])
     float up = 0; /* sekunder i menyn – för startskyddet */
     float idle = 0; /* sekunder utan knapptryck – för skärm av och viloläge */
     int dark = 0;   /* skärmen är släckt: 1 = av (ARK), 2 = bara svart bild */
+    int charge_wake = 0; /* 1 = woke briefly from screen-off to display charging halo */
     u64 last = sceKernelGetSystemTimeWide();
     while (s_running) {
         if (testrun_take_sleep())
@@ -683,6 +705,7 @@ int main(int argc, char *argv[])
             if (dark == 1) /* somnade med släckt skärm: vakna med den tänd */
                 sys_display(1);
             dark = 0;
+            charge_wake = 0;
             idle = 0;
             if (g_boot_anim && ui.launch < 0 && !s_safe) {
                 sleep_and_wake(&ui, in_settings || in_info || in_savedata);
@@ -690,6 +713,7 @@ int main(int argc, char *argv[])
                 last = sceKernelGetSystemTimeWide();
             } else {
                 s_sleeping = s_resumed = 0;
+                osd_power_resync();
             }
         }
         UiInput in;
@@ -701,6 +725,7 @@ int main(int argc, char *argv[])
         if (dt > 0.05f)
             dt = 0.05f;
         osd_update(dt);
+        int chg_wake = osd_take_charge_wake();
         if (!s_start_ok) {
             up += dt;
             if (up >= START_OK_AFTER && !music_scanning())
@@ -719,7 +744,23 @@ int main(int argc, char *argv[])
             if (dark == 1)
                 sys_display(1);
             dark = 0;
+            charge_wake = 0;
             continue;
+        }
+        if (dark && chg_wake) {
+            if (dark == 1)
+                sys_display(1);
+            dark = 0;
+            charge_wake = 1;
+            idle = 0;
+        }
+        if (charge_wake) {
+            if (active) {
+                charge_wake = 0;
+            } else if (!osd_charge_active()) {
+                charge_wake = 0;
+                dark = sys_display(0) ? 1 : 2;
+            }
         }
         if (!dark && g_auto_standby && g_auto_standby <= 3 && !in_settings && !in_info && !in_savedata &&
             ui.launch < 0 && !ui.video_player && idle >= STANDBY_S[g_auto_standby]) {

@@ -7,6 +7,7 @@ normalizes for maximum 4-bit IMA ADPCM precision with per-sound playback gain,
 and writes src/deck_sounds.h for zero-heap on-the-fly ADPCM playback.
 """
 import hashlib
+import math
 import os
 import struct
 import sys
@@ -42,6 +43,7 @@ SOUND_MAP = [
     ("LAUNCH",     "Deck UI Launch Game.flac",         0.85),
     ("ERROR",      "Confirmation Negative.flac",       0.74),
     ("BOOT",       "Steam Os Startup.flac",            0.86),
+    ("CHARGE",     "@synth_charge",                    0.64),
 ]
 
 IMA_INDEX_TABLE = [
@@ -402,13 +404,54 @@ def encode_ima_adpcm(samples):
     return bytes(out)
 
 
+def synth_charge_chime(rate):
+    """Synthesizes a soft, warm two-tone ascending chime (E5 -> B5) for charger connection."""
+    dur = 0.58
+    n = int(round(dur * rate))
+    out = [0.0] * n
+    # (start_s, base_hz, amp, attack_s, partials: [(mult, rel_amp, decay_s), ...])
+    notes = [
+        (0.000, 659.25, 0.72, 0.006, [
+            (0.5, 0.08, 0.14),
+            (1.0, 1.00, 0.16),
+            (2.0, 0.26, 0.085),
+            (3.0, 0.06, 0.045),
+        ]),
+        (0.092, 987.77, 1.00, 0.006, [
+            (0.5, 0.10, 0.22),
+            (1.0, 1.00, 0.21),
+            (2.0, 0.22, 0.095),
+            (3.0, 0.04, 0.040),
+        ]),
+    ]
+    two_pi = 2.0 * math.pi
+    for start_s, base_hz, amp, atk_s, partials in notes:
+        i0 = int(round(start_s * rate))
+        for i in range(i0, n):
+            t = (i - i0) / rate
+            if t < atk_s:
+                env_in = 0.5 * (1.0 - math.cos(math.pi * t / atk_s))
+            else:
+                env_in = 1.0
+            s = 0.0
+            for mult, rel_amp, tau in partials:
+                s += rel_amp * math.exp(-t / tau) * math.sin(two_pi * (base_hz * mult) * t)
+            out[i] += amp * env_in * s
+    peak = max((abs(x) for x in out), default=1.0)
+    scale = 28000.0 / max(peak, 1e-6)
+    return [max(-32768, min(32767, int(round(x * scale)))) for x in out]
+
+
 def main():
     blob = bytearray()
     meta = []
     for enum_name, fname, target_peak in SOUND_MAP:
-        path = os.path.join(SOUND_DIR, fname)
-        sr, mono = decode_flac_mono(path)
-        mono = resample_linear(mono, sr, TARGET_RATE)
+        if fname == "@synth_charge":
+            mono = synth_charge_chime(TARGET_RATE)
+        else:
+            path = os.path.join(SOUND_DIR, fname)
+            sr, mono = decode_flac_mono(path)
+            mono = resample_linear(mono, sr, TARGET_RATE)
         norm, gain_q8 = trim_and_normalize(mono, TARGET_RATE, target_peak)
         adpcm = encode_ima_adpcm(norm)
         offset = len(blob)

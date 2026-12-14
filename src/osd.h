@@ -21,4 +21,11 @@ void osd_capture(const u32 *vram, int stride);
 /* 1 en gång efter att en ny skärmbild har sparats (så att Bild-fliken kan uppdateras). */
 int osd_take_screenshot_done(void);
 
+/* Charging halo indicator: resets baseline after sleep/wake so resume does not false-trigger. */
+void osd_power_resync(void);
+/* Returns 1 once when a newly connected charger requests waking a darkened display. */
+int osd_take_charge_wake(void);
+/* Returns 1 while the charging halo overlay is currently visible. */
+int osd_charge_active(void);
+
 #endif
