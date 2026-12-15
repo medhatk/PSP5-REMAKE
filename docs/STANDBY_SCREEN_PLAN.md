@@ -272,7 +272,7 @@ Zero new warnings (`-Wall`).
 
 ## Phase 8 – Docs
 
-- `README.md` (+ `docs/README.sv.md` if it lists features): add "Standby Screen" under Control Center features with one paragraph (clock, music controls, keeps the PSP awake, HOME to unlock).
+- `README.md`: add "Standby Screen" under Control Center features with one paragraph (clock, music controls, keeps the PSP awake, HOME to unlock).
 
 ---
 
