@@ -1,291 +1,217 @@
+<div align="center">
+
 # PSP5 REMAKE
 
-**PSP5 REMAKE** is a PSP launcher fork by **medhatk**, based on [psp5 by 08Weber](https://github.com/08Weber/psp5).
-It keeps the original project's PS5-inspired layout and adds a dedicated Apps tab, a Media hub, expanded system
-settings, a file manager, a standby screen, and more. The launcher is designed for the PSP's 480×272 display.
+**A modern game launcher for the PSP, built for ARK-4 and ARK-5.**
 
-Run it as homebrew or optionally configure it as ARK's custom launcher. PSP5 REMAKE supports **ARK-4 and ARK-5**;
-see [INSTALL.md](INSTALL.md) for installation and hardware compatibility notes.
+**English** · [العربية](README.ar.md)
 
-PSP5 REMAKE is an unofficial fan project. Its interface is original work and is not affiliated with Sony.
+<p align="center">
+  <a href="https://github.com/medhatk/PSP5-REMAKE/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/medhatk/PSP5-REMAKE?style=for-the-badge&label=Release&color=7F52FF"></a>
+  <a href="https://github.com/medhatk/PSP5-REMAKE/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/medhatk/PSP5-REMAKE/total?style=for-the-badge&label=Downloads&color=2ea44f"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/medhatk/PSP5-REMAKE?style=for-the-badge&label=License&color=blue"></a>
+  <a href="INSTALL.md"><img alt="Platform" src="https://img.shields.io/badge/Platform-PSP--1000%20%7C%202000%20%7C%203000%20%7C%20Go-003791?style=for-the-badge"></a>
+  <a href="Makefile"><img alt="Language" src="https://img.shields.io/badge/C-pspdev%20%2B%20psp--cfw--sdk-A8B9CC?style=for-the-badge&logo=c&logoColor=white"></a>
+  <a href="https://github.com/medhatk/PSP5-REMAKE/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/medhatk/PSP5-REMAKE?style=for-the-badge&label=Stars&color=yellow"></a>
+</p>
 
-Support development: https://paypal.me/Medhtkaram
+[Download](https://github.com/medhatk/PSP5-REMAKE/releases/latest) · [Install guide](INSTALL.md) · [Build from source](#build-from-source) · [Issues](https://github.com/medhatk/PSP5-REMAKE/issues) · [License](#license)
+
+</div>
+
+---
+
+**PSP5 REMAKE** is a homebrew game launcher for the Sony PSP, written in C and built on the ARK-4 and ARK-5 custom firmware. It is a fork of [psp5 by 08Weber](https://github.com/08Weber/psp5) and keeps that project's PS5-inspired layout, then adds an Apps tab, a Media hub with a hardware-decoded MP4 player, a file manager, categories, a standby screen, an in-game HOME menu and a much deeper settings section.
+
+It is designed for the PSP's 480x272 screen and runs on the PSP-1000, PSP-2000, PSP-3000, E1000 Street and PSP Go. You can run it as a normal homebrew app, or set it as ARK's Custom Launcher so the console boots straight into it. Installation is in [INSTALL.md](INSTALL.md).
+
+PSP5 REMAKE is an unofficial fan project. The interface is original work and is not affiliated with Sony.
+
+---
 
 ## Screenshots
 
-These screenshots show the current UI in PPSSPP using generated sample games, apps, music, pictures, and saved data.
-The Console Information screen uses simulated PSP details, and its MAC address is masked. Sample content is for
-demonstration; compatibility and playback should still be checked on real PSP hardware.
+<p align="center">
+  <img src="docs/screenshots/games.png" width="49%" alt="Games">
+  <img src="docs/screenshots/apps.png" width="49%" alt="Apps">
+</p>
+<p align="center">
+  <img src="docs/screenshots/library.png" width="49%" alt="Library">
+  <img src="docs/screenshots/media.png" width="49%" alt="Media">
+</p>
+<p align="center">
+  <img src="docs/screenshots/music.png" width="49%" alt="Music">
+  <img src="docs/screenshots/settings.png" width="49%" alt="Settings">
+</p>
+<p align="center">
+  <img src="docs/screenshots/control-center.png" width="49%" alt="Control Center">
+  <img src="docs/screenshots/standby.png" width="49%" alt="Standby Screen">
+</p>
 
-| Games | Apps |
-|---|---|
-| <img src="docs/screenshots/games.png" width="480" alt="Games tab"> | <img src="docs/screenshots/apps.png" width="480" alt="Apps tab"> |
+> These screenshots were captured in PPSSPP with generated sample games, apps, music and pictures. The Console Information screen uses simulated details and its MAC address is masked. Compatibility and playback should still be checked on real hardware.
 
-| Library | Media |
-|---|---|
-| <img src="docs/screenshots/library.png" width="480" alt="Game and app library"> | <img src="docs/screenshots/media.png" width="480" alt="Media hub"> |
+---
 
-| Music | Pictures |
-|---|---|
-| <img src="docs/screenshots/music.png" width="480" alt="Music album cover grid with Now playing card"> | <img src="docs/screenshots/pictures.png" width="480" alt="Picture browser and preview"> |
+## Features
 
-| Music Tracks | Music Folders |
-|---|---|
-| <img src="docs/screenshots/music-albums.png" width="480" alt="Music track list with mini cover thumbnails"> | <img src="docs/screenshots/music-folders.png" width="480" alt="Music folder cover grid"> |
+- **Startup screen:** A white **PSP** wordmark over an animated cyan-to-cobalt dust wave with floating bokeh sparks on black, plus a soft synthesized sound. Games and apps are scanned in the background while it plays, so it goes straight into the launcher with no separate loading screen. It plays on boot and when the console wakes from sleep, not when you come back from a game. Any button skips it once scanning finishes, and it can be turned off in settings.
+- **Four tabs:** **Games**, **Apps**, **Library** and **Media**, switched with **L** and **R**. The Now Playing pill, battery indicator and clock stay visible in the shared top bar.
+- **Games:** Pinned and recently played games in one row, with the selected title shown large inside a thin light frame and its artwork fading in behind everything. A UMD in the drive appears first and updates as soon as you insert or remove a disc. Press Square to pin a game to the front or to Move your pinned games into your own order, or turn on *Settings → Customization → All games on Games screen* to see every game in the row. Press Square on any game for its Information (file size, folder size, DISC ID, version and last played time) or to manage its Saved Data.
+- **Library:** Everything you own in one grid: PSP games (ISO, CSO, ZSO and DAX), PSN and PS1 titles and homebrew. Press Square to pin a game to the Games row, or sort by name or by what you added most recently.
+- **Apps:** Homebrew applications and utilities get their own tab, with the same card layout, background artwork and options as Games, so your game list stays clean.
+- **Media hub:** Three cards for Music, Pictures and Videos.
+  - **Music:** Opens on an album and folder cover grid for MP3, M4A and M4B (AAC) files in `ms0:/MUSIC`, and `ef0:/MUSIC` on the PSP Go, including sub-folders. It keeps playing in the background while you browse your games. SELECT switches between Albums and Folders, Triangle toggles the track list with cover thumbnails, and Right past the grid focuses the Now Playing card to play, pause, skip or hold to seek. Artwork comes from embedded tags or `cover.jpg` / `folder.jpg`.
+  - **Pictures:** JPEG, PNG and BMP images from `PICTURE`, `PSP/PHOTO` or `PSP/SCREENSHOT` with instant card previews. Cross opens an image full screen, Left and Right flip through them, and Cross again sets the picture as your wallpaper.
+  - **Videos:** A hardware-accelerated MP4 player. Standard MP4 files in `VIDEO`, `PSP/VIDEO` or `MP_ROOT` are decoded on the PSP with H.264 (AVC) through the Media Engine and AAC audio, with RGB565 output. It remembers where you stopped and offers to resume, and Left and Right seek by 10 seconds. UMD Video ISOs in `ISO/VIDEO` and physical UMD Video discs are detected, and selecting one asks for confirmation before mounting the ISO through ARK and handing you over to the XMB to start the movie.
+- **Search:** An on-screen keyboard on the left and matching games on the right, updating as you type.
+- **Game launching:** Cross starts a game the same way ARK's own menu does, so updates, patched ISOs and PS1 titles all work. PSP5 REMAKE shuts itself down completely before a game starts, so the game gets the whole console.
+- **Settings:** Laid out like the PS5 settings pages with a scrollable sidebar. A **Customization** category shows or hides top-bar tabs and media sections, remaps the Triangle, START and SELECT shortcuts, and toggles Launch Confirmation, the charging animation, the in-game HOME menu, Reduce Motion, backdrop effects (Waves, Watermark or Off) and UI sound volume. **System** covers brightness, volume, the Cross/Circle confirm assignment, USB mode, date and time format, 12/24-hour clock, the Daylight Saving offset, a full System Information page (model, nickname, ARK version, MAC address, free RAM, battery health, temperature and voltage), ARK's own CFW options, plugin toggles, Auto Standby, restart, shutdown, exit to XMB and the recovery menu.
+- **Themes:** *Settings → Theme* has the PS5 console cover colours (Midnight Black, Cosmic Red, Nova Pink, Starlight Blue, Galactic Purple, Volcanic Red, Cobalt Blue, Sterling Silver and the Chroma colours), the PlayStation 30th Anniversary classic grey theme and the 30th Anniversary Dark theme, and the look of the PS1, PS2, PS3 and PS4. Highlight a theme to preview it and press Cross to apply. You can also turn the background game art off so the theme stays visible, or set a wallpaper from any JPEG, PNG or BMP in `PICTURE`.
+- **Languages:** PSP5 REMAKE follows the console's system language: English, German, French, Spanish, Italian, Dutch, Portuguese, Russian and Japanese. Swedish is included as well and can be picked under *Settings → PSP5 REMAKE → Language*, since the PSP itself does not offer it.
+- **Control Center:** HOME opens a PS5-style panel with music playback, screenshot, sleep, the Standby Screen, USB, the file manager, settings, the XMB, restart and power off. *Settings → Power and USB* can also trigger Auto Standby after 1, 3 or 5 minutes, turn the screen off, or put the console to sleep after inactivity.
+- **Standby Screen:** An always-on clock with the date, a charging progress halo, dimmed album art in the background, auto-dimmed brightness that is restored on exit, and full media controls. SELECT switches to Pocket mode, which turns the display off while keeping music, volume and timer controls active, and Triangle opens a power menu with Screen Off, Sleep, Shut down and a 15, 30 or 60 minute sleep timer.
+- **File manager:** Browse `ms0:` and `ef0:`, mark files with Square, and copy, move, rename, delete or create folders from the Triangle menu. JPEG, PNG and BMP files can be previewed and set as wallpaper. Conflicts can be resolved with Replace, Merge, Skip or Auto-rename, with an Apply to all option. Transfers show progress and can be cancelled, and deletes confirm first.
+- **Categories:** Put games in folders under `ISO/` or `PSP/GAME/` and press SELECT to pick one, for example `ISO/Racing` or `PSP/GAME/GBA`. A `bg.png` in the folder is shown behind it in the picker, the active category appears in the tab name, and the `g_`, `s_` and `CAT_` prefixes used by category plugins are supported and cleaned up in the display.
+- **In-game HOME menu:** An optional kernel plugin (`PSP5/psp5_home.prx`) that registers itself under ARK's `game` runlevel in `PLUGINS.TXT`, with no `flash0` writes. Pressing HOME inside a PSP game or homebrew freezes the game threads, mutes hardware audio and shows a card styled after your active theme, with Resume Game, Exit to PSP5, Quit Game and live brightness control.
+- **Game previews:** Turn on *Settings → Customization → Game previews* and a game's `ICON1.PMF` video plays inside its tile while `SND0.AT3` plays in the background, for games that ship them. Off by default.
+- **Volume and charging feedback:** Pressing the volume buttons slides in a PS5-style bar at the top, and plugging in a charger shows a centered halo animation with a sweeping battery ring, a lightning bolt and a synthesized chime. Both respect Reduce Motion and can be toggled in settings.
+- **It stays quick:** Only the tiles near your selection are loaded, in the background, and all artwork is cached as ready-made textures, so after the first start it opens almost instantly.
+- **It stays safe:** PSP5 REMAKE never writes to `flash0`, and holding SELECT while the console boots always lands you back in the normal XMB. If a start does not finish, the next start is a safe start without the startup screen, music and UMD, and if that fails too it sends the console to the XMB.
 
-| Settings |
-|---|
-| <img src="docs/screenshots/settings.png" width="480" alt="Settings screen"> |
+---
 
-| Control Center | Standby Screen |
-|---|---|
-| <img src="docs/screenshots/control-center.png" width="480" alt="Control Center sidebar with File manager selected"> | <img src="docs/screenshots/standby.png" width="480" alt="Standby Screen clock and battery"> |
+## Download & Install
 
-| File Manager | Games Categories |
-|---|---|
-| <img src="docs/screenshots/file-manager.png" width="480" alt="File Manager at the Memory Stick root"> | <img src="docs/screenshots/categories.png" width="480" alt="Games tab filtered to the Racing category"> |
+You need a PSP with **ARK-4 or ARK-5** and a USB cable. Not sure which ARK you have? Press **SELECT** in the XMB and read the ARK menu: it shows *ARK 4.x* or *ARK 5.x*.
 
-| Category Picker | Saved Data Manager |
-|---|---|
-| <img src="docs/screenshots/category-picker.png" width="480" alt="Games category picker"> | <img src="docs/screenshots/savedata.png" width="480" alt="Saved Data Manager with sample saves"> |
+| Your PSP | Download this file from [Releases](https://github.com/medhatk/PSP5-REMAKE/releases/latest) |
+| :--- | :--- |
+| PSP-1000, 2000, 3000 or E1000 Street with **ARK-5** | `psp5-remake-vX.Y.Z-ARK5.zip` |
+| PSP-1000, 2000, 3000 or E1000 Street with **ARK-4** | `psp5-remake-vX.Y.Z-ARK4.zip` |
+| **PSP Go** with **ARK-5** | `psp5-remake-vX.Y.Z-PSPGo-ARK5.zip` |
+| **PSP Go** with **ARK-4** | `psp5-remake-vX.Y.Z-PSPGo-ARK4.zip` |
 
-| Saved Data Details | Console Information |
-|---|---|
-| <img src="docs/screenshots/savedata-details.png" width="480" alt="Saved data details and protected status"> | <img src="docs/screenshots/console-information.png" width="480" alt="Console Information with MAC address masked"> |
+Unzip the file, then:
 
-## What it does
+1. On the PSP, open *Settings → USB Connection* and plug in the cable. The console appears as a drive on your computer.
+2. Copy the **`PSP` folder** from the zip onto that drive and agree to merge folders.
+3. Eject the drive, unplug the cable, and start **PSP5 REMAKE** from *Game → Memory Stick → PSP5 REMAKE*, or *Game → System Storage → PSP5 REMAKE* on a PSP Go.
 
-PSP5 REMAKE starts with a unified animated startup screen: a crisp white **PSP** wordmark over an animated cyan-to-cobalt
-swirling dust wave and floating bokeh sparks on black – with a soft, airy sound underneath. Games and apps are scanned
-silently in the background while the animation plays, so it transitions straight into the launcher with no separate
-loading screen or black pause. It plays when the PSP starts and when it wakes up from sleep, but not when you come
-back from a game. Any button skips it (once scanning completes), and you can turn it off in settings. Everything is
-drawn and synthesized in code – no borrowed logos or sounds.
+The first start takes a moment while it finds your games. After that it opens fast.
 
-The top bar has four main tabs: **Games**, **Apps**, **Library**, and **Media**. **L** and **R** switch between
-them. Music, Pictures, and Videos are cards inside the Media hub; the Now Playing pill, battery indicator, and
-clock remain visible in the shared top bar.
+**Optional: replace ARK's Custom Launcher.** Copy `VBOOT.PBP` from the zip's `ARK_LAUNCHER` folder into `PSP/SAVEDATA/ARK_01234/`, renaming the `VBOOT.PBP` already there to `VBOOT_ARKMENU.PBP` first so ARK's own menu stays as a backup. Then press Triangle in PSP5 REMAKE, open *PSP5 REMAKE* and turn on *Boot into PSP5 REMAKE*, and restart. To get back to the XMB later, press Triangle → *Power and USB* → *Exit to XMB*.
 
-**Games** shows your pinned games and the ones you played most recently in a row. The selected one is large with
-a thin light frame around it, and its artwork fades in behind everything. A UMD in the drive shows up first, and it
-appears or disappears as soon as you put a disc in or take it out. Press □ on a game to *Pin to front* so it always
-stays in the row, and *Move* to put your pinned games in your own order. Want every game in the row?
-Turn on *Settings → Customization → All games on Games screen* (then *Move* works on every game). Press □ on any game
-to also view **Information** (file size, folder size calculated in background, DISC ID, version, and last played time)
-or manage its **Saved Data**. The last tile opens the **Game Library**: everything you have – PSP games (ISO, CSO, ZSO and
-DAX), PSN and PS1 titles and homebrew – in a grid that's easy to scan through. Press □ there to pin a game to the
-Games row or to sort by name or by what you added most recently. Home-screen shortcuts for **△** (default: Search),
-**START** (default: Quick Settings), and **SELECT** (default: Categories) can be remapped under *Settings → Customization → Button Shortcuts*.
+**Where your games go:**
 
-**Apps** gives your homebrew applications and utilities their own dedicated tab alongside Games, keeping your game
-lists clean while maintaining the same PS5 card layout, background artwork, and options.
+| What | Folder |
+| :--- | :--- |
+| PSP games (`.iso`, `.cso`, `.zso`, `.dax`) | `ISO` |
+| Homebrew, PSN and PS1 games | `PSP/GAME` |
+| Music (`.mp3`, `.m4a`, `.m4b`) | `MUSIC`, sub-folders are fine |
+| MP4 videos | `VIDEO`, `PSP/VIDEO` or `MP_ROOT` |
+| Pictures (`.jpg`, `.jpeg`, `.png`, `.bmp`) | `PICTURE`, `PSP/PHOTO` or `PSP/SCREENSHOT` |
+| UMD Video movies (`.iso`) | `ISO/VIDEO` |
 
-**Media** acts as a unified media hub with three dedicated cards:
+On a PSP Go, PSP5 REMAKE looks in both the internal storage and a Memory Stick Micro. Full details, updating, covers and troubleshooting are in [INSTALL.md](INSTALL.md).
 
-- **Music**, like the music player in the XMB: it opens directly on an **album/folder cover grid** for MP3, M4A, and
-  M4B (AAC) files in `ms0:/MUSIC` (and `ef0:/MUSIC` on the PSP Go, including sub-folders), and keeps playing in the
-  background while you browse your games. **SELECT** switches between **Albums** and **Folders** views, △ toggles the
-  track list (with cover thumbnails per row), and pressing → past the grid focuses the **Now playing** card to
-  play/pause, skip tracks, or hold ← / → to seek. Artwork is loaded from embedded tags or `cover.jpg` / `folder.jpg`
-  in the album folder.
-- **Pictures**: your JPEG, PNG, and BMP pictures in `PICTURE`, `PSP/PHOTO`, or `PSP/SCREENSHOT`, with instant card
-  previews. Press ✕ to view a picture full screen (← → to flip
-  through them, and ✕ again to set the picture as your wallpaper).
-- **Videos**: a built-in hardware-accelerated **MP4 Video Player**. Standard MP4 files in `VIDEO`, `PSP/VIDEO`, or
-  `MP_ROOT` are decoded on the PSP using H.264 (AVC) decoding via the Media Engine (ME) and AAC audio, with smooth
-  RGB565 display output. It remembers where you left off and offers to resume playback, supports 10-second seeking
-  with ← / →, and coordinates audio leases with background music.
-  - *Compatibility & constraints:* The player supports standard MP4 container files encoded with H.264 video and AAC audio
-    within PSP hardware limits (PSP-compatible resolutions such as 480×272). Standalone PMF video playback in the dedicated
-    video player is not supported (PMF remains exclusively for game card animated icon previews, `ICON1.PMF`).
-  - *UMD Video movies:* Movies in `ISO/VIDEO` and physical UMD Video discs are detected in the Video section. Selecting
-    a UMD Video ISO prompts for confirmation, mounts the ISO through ARK, and smoothly redirects to the XMB where you
-    start movie playback from the XMB Video column.
-
-**Search** has an on-screen keyboard on the left and the matching games on the right. They update as you type.
-
-Pressing ✕ starts the game the same way ARK's own menu does, so updates, patched ISOs and
-PS1 games all work (you can toggle the pre-launch confirmation dialog or map START to launch in *Settings → Customization*). Before a game launches psp5 shuts itself down completely and frees all of its memory,
-so the game gets the whole PSP.
-
-**Settings** is laid out like the PS5's settings pages with a scrollable category sidebar. Alongside **PSP5 REMAKE** and **Theme**, a dedicated **Customization** category lets you show or hide top-bar tabs (**Apps**, **Library**, **Media**), toggle individual **Media Sections** (**Music**, **Pictures**, **Videos**), remap **Button Shortcuts** (`△`, `START`, `SELECT`), toggle **Launch Confirmation**, **Charging animation**, **In-Game HOME Menu**, and **Reduce Motion**, configure **Backdrop Effects** (*Waves*, *Watermark*, or *Off*), and adjust **UI Sound Volume** (`Off` to `100%`). From **System** you can adjust screen
-brightness, sound volume, Cross/Circle confirm button assignment, USB mode, Date & Time display format, 12-hour/24-hour
-clock selection, Daylight Saving offset, and a full System Information page with PSP model, nickname, ARK version, MAC address,
-free RAM, and battery health/temperature/voltage; you can also change ARK's CFW options (CPU speed, extra memory, caches,
-USB charging and so on), turn plugins on and off, set **Auto Standby**, restart, shut down, jump to the XMB or open ARK's recovery menu.
-
-A few other things I cared about:
-
-- **It's quick.** Only the tiles near your selection are loaded, in the background, and all artwork is cached
-  as small ready-made textures, so after the first start it opens almost instantly.
-- **It has sounds.** Soft ticks when you move around, a swipe between tabs and a little chord when a game
-  starts. I synthesize them in code, so there are no audio files – you can listen to them in
-  [`docs/sounds/`](docs/sounds), adjust their level under *Settings → Customization → UI Sound Volume*, or turn them off in settings.
-- **It speaks your language.** psp5 follows the PSP's system language: English, German, French, Spanish,
-  Italian, Dutch, Portuguese, Russian and Japanese. Swedish is there too – the PSP itself doesn't offer
-  Swedish, so you pick it under *Settings → PSP5 REMAKE → Language*.
-- **It has themes.** *Settings → Theme* has the colours of the PS5 console covers (Midnight Black, Cosmic Red,
-  Nova Pink, Starlight Blue, Galactic Purple, Volcanic Red, Cobalt Blue, Sterling Silver and the Chroma
-  colours), the **PlayStation 30th Anniversary** classic grey theme and **30th Anniversary Dark** theme (matte charcoal
-  surfaces, turquoise LED accents, and dedicated backdrops), and – like the PS5's own *Appearance* setting – the look of the PS1,
-  four-colour PlayStation button symbols, and – like the PS5's own *Appearance* setting – the look of the PS1,
-  PS2, PS3 and PS4: the grey console with its button symbols, the dark towers and glowing orbs, the XMB wave and
-  the blue PS4 waves.
-  Highlight a theme to preview it and press ✕ to use it. You can also turn the game art in the background off,
-  so the theme is always visible – or pick a **wallpaper** of your own: any JPEG, PNG, or BMP in `PICTURE` (the
-  XMB's Photo folder) under *Settings → Theme → Wallpaper*.
-- **It can preview games like the XMB.** Turn on *Settings → Customization → Game previews*, and when you rest on a
-  game its short video (ICON1.PMF) plays inside the tile and its music (SND0.AT3) plays in the background –
-  for games that have them. It's off by default.
-- **It keeps the list tidy.** The same game twice (same game ID and title, for example as both ISO and CSO)
-  shows up once; turn *Hide duplicates* off in *Settings → Customization* to see every copy. Square PSP minis icons
-  are centred instead of stretched.
-- **It shows the volume and charging feedback.** Press the volume buttons anywhere in psp5 and a PS5-style bar slides in at the top,
-  with the level and a crossed-out speaker when the sound is off. While the PSP charges, the battery icon fills up
-  in a loop next to a little lightning bolt, and plugging in a charger triggers a centered **charging halo animation**
-  with a sweeping battery percentage ring, lightning bolt, and synthesized chime. If the screen is off (idle screen-off
-  or Standby Pocket mode), connecting a charger briefly wakes the display to show the halo and turns it back off once
-  finished; unplugging early fades it out smoothly, and debounce/cooldown guards prevent false triggers on sleep resume
-  or loose DC jacks. It respects *Reduce Motion* and matte no-glow themes, and can be toggled under
-  *Settings → Customization → Charging animation*. *Settings → Customization → Battery* can also show the percentage or
-  the time left next to the top-bar battery icon.
-- **It has an optional themed In-Game HOME Menu.** Turn on *Settings → Customization → In-Game HOME Menu* (off by
-  default) to deploy the bundled lightweight kernel plugin (`PSP5/psp5_home.prx`) and automatically register it under
-  ARK's `game` runlevel in `PLUGINS.TXT` (with zero `flash0` writes). Pressing **HOME** inside PSP games
-  (UMD/ISO/CSO/ZSO/PSN) or homebrew cleanly freezes game threads, mutes hardware audio while paused to avoid DMA buzz,
-  and displays a centered modal card styled after your active PSP5 theme (dark or light), language, confirm button
-  assignment, clock format, and battery display mode. From the overlay you can **Resume Game** (confirm, back, or
-  **HOME**), **Exit to PSP5** / **Quit Game**, or adjust live screen **Brightness** with ← / → while viewing the game's
-  title, DISC ID, time, and battery level. The plugin automatically skips XMB/VSH, PS1/POPS, Recovery, CFW flashers,
-  and PSP5 itself, and turning the toggle off cleanly disables its `PLUGINS.TXT` entry.
-- **It has a file manager**, like ARK's own launcher: *Settings → Power and USB → File manager* (or from Control Center).
-  Browse the Memory Stick (`ms0:`) and internal storage (`ef0:` on PSP Go), mark files with □, and copy, move, rename,
-  delete or create new folders from the △ menu. JPEG, PNG, and BMP files can be previewed in the file manager
-  and set as wallpaper. Smart conflict resolution lets you Replace, Merge (folders), Skip, or
-  Auto-rename conflicting items, with an *Apply to all* option. Copying/moving shows progress and can be cancelled with ○,
-  and deleting handles read-only files safely and always confirms first.
-- **It has categories.** Put games in folders – `ISO/<folder>/` or `PSP/GAME/<folder>/<game>/` – and press
-  SELECT to pick one (for example `ISO/Racing` or `PSP/GAME/GBA`). A `bg.png` in the folder is
-  shown behind it in the picker. The active category shows up in the tab name ("Games · Racing"). All folders are
-  recognized as categories, including single-game folders. Prefixes `g_` (games) and `s_` (apps) or `CAT_` (from
-  plugins like Game Categories Lite) are supported and their prefix is cleaned up in display. Games and Library tabs
-  maintain their category filters and selections independently. In a category the Games row shows all of its games;
-  "All" counts every game, and SELECT again closes the picker.
-- **It has a Control Center.** HOME opens a PS5-style panel with music playback, screenshot, sleep, **Standby Screen**,
-  USB, the file manager, settings, the XMB, restart and power off. *Settings → Power and USB* can also trigger
-  **Auto Standby** (1 / 3 / 5 min), turn the screen off, or put the PSP to sleep after inactivity (not while music is playing).
-- **It has a Standby Screen.** Pick **Standby Screen** in the Control Center (or enable **Auto Standby**) for an always-on
-  clock with date, charging progress halo, dimmed ambient album art backdrop, auto-dimmed brightness (restored on exit),
-  and full media/hardware controls (✕ play/pause, ←/→ tap to skip or hold to seek, □ shuffle, ↑/↓ volume, L/R brightness).
-  Press **SELECT** for **Pocket / Screen-Off mode** (turns off the display while keeping blind music, volume, and timer controls
-  active), or press **△** for the Power menu (**Screen Off**, **Sleep**, **Shut down**, and **Sleep Timer** for 15 / 30 / 60 min).
-  It respects your 12-hour/24-hour clock, Date Format, DST, and Battery settings, auto-hides bottom hints after 5s idle,
-  and **HOME** always unlocks back to the menu.
-- **It shows the game's logo** (PIC0) under the selected game, and the background art (PIC1) in full resolution.
-- **It remembers where you were** – after a game, psp5 opens on the same tab, category and game.
-- **It never touches flash0**, and you can always get back to the normal XMB.
-
-## What PSP5 REMAKE adds
-
-PSP5 REMAKE builds on 08Weber's psp5 project. Fork additions include the Apps tab, Media hub and MP4 player,
-a dedicated Customization category (visible tabs and media sections, remappable button shortcuts, launch confirmation,
-charging halo animation & chime, optional themed **In-Game HOME Menu** kernel plugin, backdrop effects, Reduce Motion,
-and UI sound volume), expanded system settings, Control Center and Standby Screen enhancements (Auto Standby, Pocket
-Screen-Off mode, and Sleep Timer), game Information and Saved Data management, single-game categories, and safer file
-operations. It also adds PSP5 REMAKE startup branding, additional themes including the PlayStation 30th Anniversary
-theme, and updated game card artwork and previews.
-
-## Installing
-
-Everything you need to get PSP5 REMAKE onto your PSP – as a normal app or as ARK's launcher – is in
-**[INSTALL.md](INSTALL.md)**. Download it from the [Releases](https://github.com/medhatk/PSP5-REMAKE/releases) page.
+---
 
 ## Controls
 
-| Button | What it does |
-|---|---|
-| ← → or the analog stick | move between games (hold to go faster – holding stops at the end, a new press wraps around) |
-| ↑ ↓ | move between rows in the Library |
-| L / R | switch between Games, Apps, Library, and Media |
-| □ | options: pin to front · move (pinned games) · in the Library also sort (name / recently added) · Information & Saved Data · shuffle in Music and Standby · delete a letter in Search |
-| △ | Search by default (remappable to Settings or Off in *Customization → Button Shortcuts*) · toggle track list / cover grid in Music · Power menu in Standby |
-| START | Quick Settings by default (remappable to Launch or Off in *Customization → Button Shortcuts*) |
-| ✕ in Music | open album/folder or play/pause the selected track |
-| ← → in Music | move across the cover grid (→ into Now playing) · in Now playing or track list: previous / next track · hold to seek |
-| ✕ in Pictures | view the selected image; press again to set it as wallpaper |
-| ← → in Videos | seek 10 seconds backward / forward during MP4 playback |
-| ✕ | start the selected game / open media |
-| any button | skip the startup screen |
-| ○ | back |
-| SELECT | categories by default (remappable to Music in *Customization → Button Shortcuts*) · switch Albums / Folders in Music · Screen-Off mode in Standby |
-| HOME | Control Center: music, screenshot, sleep, Standby Screen, USB, files, settings, XMB, restart, power off · in-game: opens PSP5 In-Game HOME Menu when enabled in *Customization* |
-| ♪ or L + R + START | take a screenshot (PNG in `PICTURE/PSP5`) |
+| Button | Action |
+| :--- | :--- |
+| Left / Right, analog stick | Move between games. Hold to move faster. |
+| Up / Down | Move between rows in the Library |
+| L / R | Switch between Games, Apps, Library and Media |
+| Cross | Start the selected game or open the selected media |
+| Circle | Back |
+| Square | Options: pin, move, sort, Information, Saved Data, shuffle in Music, delete a letter in Search |
+| Triangle | Search by default (remappable), track list in Music, power menu in Standby |
+| START | Quick Settings by default (remappable) |
+| SELECT | Categories by default (remappable), Albums and Folders in Music, Pocket mode in Standby |
+| HOME | Control Center, or the in-game HOME menu when enabled |
+| Note button, or L + R + START | Screenshot, saved as PNG in `PICTURE/PSP5` |
 
-If something ever goes wrong, hold **SELECT** while the PSP boots – ARK then skips its settings and you land
-in the normal XMB. psp5 also looks after itself. If a start doesn't finish (the PSP froze or was switched off
-while psp5 was starting), the next start is a *safe start* without the startup screen, music and UMD. If that
-doesn't finish either, psp5 sends the PSP to the XMB.
+If something goes wrong, hold **SELECT** while the console boots to land in the normal XMB. **L + R + START + Down** always quits a running game; that one is built into ARK.
 
-If the HOME menu doesn't respond inside a game, see *Help!* in [INSTALL.md](INSTALL.md).
-**L + R + START + ↓** always quits a game. That one is built into ARK.
+---
 
-## Covers
+## Build from Source
 
-psp5 uses each game's own icon and background automatically. If you'd like your own covers, there's a small
-tool for your computer that prepares them – see the covers section in [INSTALL.md](INSTALL.md).
-
-## Status
-
-PSP5 REMAKE has release builds for the **PSP-1000, PSP-2000, PSP-3000, E1000 Street and PSP Go** with **ARK-4 or
-ARK-5**. See [INSTALL.md](INSTALL.md). Available settings depend on the PSP model and ARK version (for example,
-PSP-1000 has no extra memory or USB charging, and ARK-4 exposes fewer CPU speed choices).
-
-PSP Go builds are available, but PSP Go operation has not been verified on real hardware. Compatibility across
-every PSP model, ARK version, and feature combination has not been tested. The PS Vita is not supported. Include
-your exact PSP model and ARK version in compatibility reports.
-
-## Feedback and issues
-
-If you run into problems or want to share feedback for PSP5 REMAKE, visit the
-[GitHub Issues](https://github.com/medhatk/PSP5-REMAKE/issues) page:
-
-- **Report a bug:** Use the **Bug Report** template and include your PSP model, PSP5 REMAKE version, ARK/firmware environment, and steps to reproduce.
-- **Request a feature:** Use the **Feature Request** template to describe the problem or use case, your proposed solution, and the expected benefit.
-- **Submit compatibility feedback:** Use the **Compatibility Report** template to report how a plugin, homebrew app, or hardware/ARK setup works with PSP5 REMAKE.
-
-Please do not upload copyrighted Sony system files, private keys, or personal data in issue reports.
-
-## Building it yourself
-
-PSP5 REMAKE is written in C and built with the [pspdev](https://github.com/pspdev/pspdev) toolchain plus
-[psp-cfw-sdk](https://github.com/pspdev/psp-cfw-sdk), which provides ARK's headers and libraries. With pspdev
-installed it's just:
+PSP5 REMAKE is written in C and built with the [pspdev](https://github.com/pspdev/pspdev) toolchain plus [psp-cfw-sdk](https://github.com/pspdev/psp-cfw-sdk), which provides ARK's headers and libraries.
 
 ```sh
 make
 ```
 
-On Windows I build it inside WSL – `tools/setup-wsl.sh` installs the toolchain and `tools/build.sh` builds
-`dist/PSP/GAME/PSP5/EBOOT.PBP` (`tools/build.sh ark4` or `make ARK=4` builds the ARK-4 version; both also run
-on the PSP Go).
+That produces the ARK-5 build. For the ARK-4 build:
 
-## Thanks
+```sh
+make ARK=4
+```
 
-- [psp5-authentic](https://github.com/xioonae/psp5-authentic) – reference and inspiration for several new features in PSP5 REMAKE.
-- The [ARK-5](https://github.com/PSP-Arkfive) and [ARK-4](https://github.com/PSP-Archive/ARK-4) teams – PSP5 REMAKE
-  starts games and stores settings the same way arkMenu does, and uses ARK's libraries through
-  psp-cfw-sdk.
+On Windows the project is built inside WSL: `tools/setup-wsl.sh` installs the toolchain and `tools/build.sh` builds `dist/PSP/GAME/PSP5/EBOOT.PBP`. `tools/build.sh ark4` does the same for ARK-4, and both builds also run on the PSP Go. A GitHub Actions workflow (`.github/workflows/build.yml`) builds the project on every push.
+
+---
+
+## Tech Stack
+
+| Layer | Technology |
+| :--- | :--- |
+| **Language** | C, built as a PRX for firmware 6.60 |
+| **Toolchain** | [pspdev](https://github.com/pspdev/pspdev) and [psp-cfw-sdk](https://github.com/pspdev/psp-cfw-sdk) |
+| **Platform** | ARK-4 and ARK-5, through `psp-cfw-sdk` and ARK's own configuration files |
+| **Graphics** | PSP GU through `libgu`, with generated textures and vector-drawn UI |
+| **Audio** | `pspmp3`, `pspaudiocodec`, `pspatrac3`, with UI sounds synthesized in code |
+| **Video** | H.264 decoding through the Media Engine, AAC audio, MP4 container parsing |
+| **Libraries** | intraFont, libpng, libjpeg, libcisoread, LZ4, zlib |
+| **Output** | `EBOOT.PBP` with icon and background art from `res/` |
+
+---
+
+## Compatibility
+
+- **Models:** PSP-1000, PSP-2000, PSP-3000, E1000 Street and PSP Go, with ARK-4 or ARK-5.
+- **PSP Go:** Builds are available, but operation has not been verified on real PSP Go hardware.
+- **PS Vita:** Not supported.
+- Available settings depend on the model and the ARK version. For example, the PSP-1000 has no extra memory or USB charging, and ARK-4 exposes fewer CPU speed choices.
+- Compatibility across every model, ARK version and feature combination has not been tested. Include your exact PSP model and ARK version in compatibility reports.
+
+---
+
+## Credits
+
+- [psp5 by 08Weber](https://github.com/08Weber/psp5): the project PSP5 REMAKE is forked from.
+- [psp5-authentic](https://github.com/xioonae/psp5-authentic): reference and inspiration for several features.
+- The [ARK-5](https://github.com/PSP-Arkfive) and [ARK-4](https://github.com/PSP-Archive/ARK-4) teams: games are started and settings stored the same way arkMenu does it, and ARK's libraries are used through psp-cfw-sdk.
 - [pspdev](https://github.com/pspdev) for the toolchain, PSPSDK and packages.
 - intraFont, libpng, zlib, LZ4 and libcisoread.
 
-## Support the project
-
-PSP5 REMAKE is free and open source. If you find it useful and would like to support ongoing development,
-you can contribute here: https://paypal.me/Medhtkaram
+---
 
 ## License
 
-GPL-3.0 – see [LICENSE](LICENSE).
+Released under the **GNU General Public License v3.0**. See [`LICENSE`](LICENSE).
 
-PSP5 REMAKE is an unofficial fan project by medhatk, based on psp5 by 08Weber. It is not affiliated with or
-endorsed by Sony Interactive Entertainment. "PSP", "PS5" and "PlayStation" are trademarks of Sony Interactive Entertainment Inc.
+PSP5 REMAKE is an unofficial fan project by [medhatk](https://github.com/medhatk), based on psp5 by 08Weber. It is not affiliated with or endorsed by Sony Interactive Entertainment. "PSP", "PS5" and "PlayStation" are trademarks of Sony Interactive Entertainment Inc.
+
+---
+
+## Links & Contact
+
+<p align="center">
+  <a href="https://github.com/medhatk"><img alt="GitHub" src="https://img.shields.io/badge/GitHub-medhatk-181717?style=for-the-badge&logo=github&logoColor=white"></a>
+  <a href="https://www.linkedin.com/in/medhat-karam"><img alt="LinkedIn" src="https://img.shields.io/badge/LinkedIn-Medhat%20Karam-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white"></a>
+  <a href="https://www.instagram.com/medhatkaram7.7/"><img alt="Instagram" src="https://img.shields.io/badge/Instagram-medhatkaram7.7-E4405F?style=for-the-badge&logo=instagram&logoColor=white"></a>
+  <a href="https://www.facebook.com/medhat.karam.549/"><img alt="Facebook" src="https://img.shields.io/badge/Facebook-Medhat%20Karam-1877F2?style=for-the-badge&logo=facebook&logoColor=white"></a>
+  <a href="https://portfolio-medhat-karam-qdsm.vercel.app"><img alt="Portfolio" src="https://img.shields.io/badge/Portfolio-Medhat%20Karam-000000?style=for-the-badge&logo=vercel&logoColor=white"></a>
+  <a href="mailto:medhatkaram76@outlook.com"><img alt="Email" src="https://img.shields.io/badge/Email-medhatkaram76%40outlook.com-0078D4?style=for-the-badge&logo=microsoftoutlook&logoColor=white"></a>
+</p>
+
+## Support the Project
+
+<p align="center">
+  <a href="https://paypal.me/Medhtkaram"><img alt="Donate with PayPal" src="https://img.shields.io/badge/Donate-PayPal-00457C?style=for-the-badge&logo=paypal&logoColor=white"></a>
+</p>
+
+PSP5 REMAKE is free and open source. If you find it useful and want to support ongoing development, any donation makes a difference.
