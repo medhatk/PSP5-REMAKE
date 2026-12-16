@@ -46,6 +46,7 @@ extern int sceKernelInitKeyConfig(void);
 
 #define MAX_PAUSED_THREADS 128
 #define BRIGHT_MAX_STD     3
+#define VOL_MAX            30
 #define SFO_MAGIC          0x46535000u /* "\0PSF" */
 #define PBP_MAGIC          0x50425000u /* "\0PBP" */
 
@@ -604,6 +605,7 @@ static void run_home_menu(void)
 
     /* Temporarily mute hardware audio to prevent audio DMA buzz while paused */
     int prev_mute = impose_get(PSP_IMPOSE_MUTE);
+    int user_muted = (prev_mute > 0) ? 1 : 0;
     int did_pause_mute = 0;
     if (prev_mute == 0 && s_set_param) {
         impose_set(PSP_IMPOSE_MUTE, 1);
@@ -646,12 +648,19 @@ static void run_home_menu(void)
     fb.w = HOME_FB_W;
     fb.h = HOME_FB_H;
 
-    /* Query live brightness, clock, battery */
+    /* Query live brightness, volume, clock, battery */
     int br = impose_get(PSP_IMPOSE_BACKLIGHT_BRIGHTNESS);
     if (br >= 0 && br <= 100) {
         s_menu.has_brightness = 1;
         s_menu.brightness = br;
         s_menu.brightness_max = (br > BRIGHT_MAX_STD) ? br : BRIGHT_MAX_STD;
+    }
+
+    int vol = impose_get(PSP_IMPOSE_MAIN_VOLUME);
+    if (vol >= 0 && vol <= VOL_MAX) {
+        s_menu.has_volume = 1;
+        s_menu.volume = vol;
+        s_menu.vol_muted = user_muted;
     }
 
     read_clock_status(&s_menu);
@@ -738,7 +747,8 @@ static void run_home_menu(void)
 
         if (do_lr != 0) {
             int delta = 0;
-            if (home_menu_on_lr(&s_menu, do_lr, &delta) == HM_ACT_BRIGHT_DELTA && s_menu.has_brightness) {
+            HomeMenuAction lr_act = home_menu_on_lr(&s_menu, do_lr, &delta);
+            if (lr_act == HM_ACT_BRIGHT_DELTA && s_menu.has_brightness) {
                 int nb = s_menu.brightness + delta;
                 if (nb < 0) nb = 0;
                 if (nb > s_menu.brightness_max) nb = s_menu.brightness_max;
@@ -748,6 +758,23 @@ static void run_home_menu(void)
                     s_menu.brightness = (actual >= 0 && actual <= 100) ? actual : nb;
                     if (s_menu.brightness > s_menu.brightness_max)
                         s_menu.brightness_max = s_menu.brightness;
+                    dirty = 1;
+                }
+            } else if (lr_act == HM_ACT_VOL_DELTA && s_menu.has_volume && s_set_param) {
+                int nv = s_menu.volume + delta;
+                if (nv < 0) nv = 0;
+                if (nv > VOL_MAX) nv = VOL_MAX;
+                if (nv != s_menu.volume || (user_muted && nv > 0)) {
+                    impose_set(PSP_IMPOSE_MAIN_VOLUME, nv);
+                    if ((did_pause_mute || user_muted) && impose_get(PSP_IMPOSE_MUTE) == 0)
+                        impose_set(PSP_IMPOSE_MUTE, 1);
+                    if (user_muted && nv > 0) {
+                        user_muted = 0;
+                        did_pause_mute = 1;
+                    }
+                    int actual = impose_get(PSP_IMPOSE_MAIN_VOLUME);
+                    s_menu.volume = (actual >= 0 && actual <= VOL_MAX) ? actual : nv;
+                    s_menu.vol_muted = user_muted;
                     dirty = 1;
                 }
             }
@@ -764,12 +791,13 @@ static void run_home_menu(void)
             dirty = 1;
         }
 
-        /* Periodically refresh clock, battery, and hardware brightness (~0.5s) */
+        /* Periodically refresh clock, battery, brightness, and volume (~0.5s) */
         if (++status_ticks >= 30) {
             status_ticks = 0;
             int old_h = s_menu.hour, old_m = s_menu.minute;
             int old_pct = s_menu.bat_pct, old_chg = s_menu.bat_charging;
             int old_br = s_menu.brightness;
+            int old_vol = s_menu.volume, old_muted = s_menu.vol_muted;
 
             read_clock_status(&s_menu);
             read_battery_status(&s_menu);
@@ -778,10 +806,26 @@ static void run_home_menu(void)
                 if (cur_br >= 0 && cur_br <= 100)
                     s_menu.brightness = cur_br;
             }
+            if (s_menu.has_volume) {
+                int cur_vol = impose_get(PSP_IMPOSE_MAIN_VOLUME);
+                if (cur_vol >= 0 && cur_vol <= VOL_MAX) {
+                    if (cur_vol != s_menu.volume) {
+                        s_menu.volume = cur_vol;
+                        if (user_muted && cur_vol > 0) {
+                            user_muted = 0;
+                            did_pause_mute = 1;
+                        }
+                        s_menu.vol_muted = user_muted;
+                        if (did_pause_mute && impose_get(PSP_IMPOSE_MUTE) == 0)
+                            impose_set(PSP_IMPOSE_MUTE, 1);
+                    }
+                }
+            }
 
             if (old_h != s_menu.hour || old_m != s_menu.minute ||
                 old_pct != s_menu.bat_pct || old_chg != s_menu.bat_charging ||
-                old_br != s_menu.brightness) {
+                old_br != s_menu.brightness || old_vol != s_menu.volume ||
+                old_muted != s_menu.vol_muted) {
                 dirty = 1;
             }
         }
@@ -798,7 +842,7 @@ static void run_home_menu(void)
 
     if (pending_act == HM_ACT_QUIT) {
         if (did_pause_mute)
-            impose_set(PSP_IMPOSE_MUTE, prev_mute > 0 ? 1 : 0);
+            impose_set(PSP_IMPOSE_MUTE, user_muted);
         set_home_popup(1);
         sceKernelDelayThread(50000);
         sctrlKernelExitVSH(NULL);
@@ -806,7 +850,7 @@ static void run_home_menu(void)
     } else {
         wait_buttons_released(release_mask, 1200);
         if (did_pause_mute)
-            impose_set(PSP_IMPOSE_MUTE, prev_mute > 0 ? 1 : 0);
+            impose_set(PSP_IMPOSE_MUTE, user_muted);
         resume_user_threads();
     }
 }

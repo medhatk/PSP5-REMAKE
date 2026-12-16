@@ -91,6 +91,8 @@ void home_menu_default_cfg(HomeThemeConfig *c)
     copy_str(c->lbl_resume, sizeof(c->lbl_resume), "Resume Game");
     copy_str(c->lbl_quit, sizeof(c->lbl_quit), "Exit to PSP5");
     copy_str(c->lbl_brightness, sizeof(c->lbl_brightness), "Brightness");
+    copy_str(c->lbl_volume, sizeof(c->lbl_volume), "Volume");
+    copy_str(c->lbl_muted, sizeof(c->lbl_muted), "Muted");
     copy_str(c->lbl_select, sizeof(c->lbl_select), "Select");
     copy_str(c->lbl_back, sizeof(c->lbl_back), "Back");
 
@@ -99,7 +101,7 @@ void home_menu_default_cfg(HomeThemeConfig *c)
 
 static int item_group(HomeMenuItemId id)
 {
-    return (id == HM_ITEM_BRIGHTNESS) ? 1 : 0;
+    return (id == HM_ITEM_BRIGHTNESS || id == HM_ITEM_VOLUME) ? 1 : 0;
 }
 
 void home_menu_build(HomeMenuState *st)
@@ -109,6 +111,8 @@ void home_menu_build(HomeMenuState *st)
     st->items[n++] = HM_ITEM_QUIT;
     if (st->has_brightness)
         st->items[n++] = HM_ITEM_BRIGHTNESS;
+    if (st->has_volume)
+        st->items[n++] = HM_ITEM_VOLUME;
     st->item_count = n;
     if (st->sel < 0 || st->sel >= n)
         st->sel = 0;
@@ -243,6 +247,7 @@ static const char *item_label(const HomeThemeConfig *c, HomeMenuItemId id)
     case HM_ITEM_RESUME:     return c->lbl_resume;
     case HM_ITEM_QUIT:       return c->lbl_quit;
     case HM_ITEM_BRIGHTNESS: return c->lbl_brightness;
+    case HM_ITEM_VOLUME:     return c->lbl_volume;
     default:                 return "";
     }
 }
@@ -251,7 +256,7 @@ static void draw_slider(const HomeFb *fb, int right_x, int cy, int val, int max_
                         int selected, const HomeThemeConfig *cfg, uint32_t text_col,
                         const char *val_text)
 {
-    const int val_col_w = 46;
+    const int val_col_w = 50;
     int val_y = cy - (HOME_FONT_SM.ascent / 2) - 1;
     int tw = fb_text_width(&HOME_FONT_SM, val_text);
 
@@ -267,7 +272,7 @@ static void draw_slider(const HomeFb *fb, int right_x, int cy, int val, int max_
         fb_draw_text_right(fb, &HOME_FONT_SM, right_x - 2, val_y, text_col, val_text);
     }
 
-    int bar_w = 84;
+    int bar_w = 82;
     int bar_h = 4;
     int bx = right_x - val_col_w - 8 - bar_w;
     int by = cy - 2;
@@ -373,6 +378,22 @@ void home_menu_draw_card(const HomeFb *fb, const HomeMenuState *st)
             fb_draw_text_ellipsis(fb, &HOME_FONT_MD, label_x, text_y, 118, fg, item_label(cfg, id));
             draw_slider(fb, row_x + row_w - 10, ry + PILL_H / 2,
                         st->brightness + 1, bmax_disp, selected, cfg, sub_fg, vtxt);
+        } else if (id == HM_ITEM_VOLUME) {
+            int vol = st->volume;
+            if (vol < 0) vol = 0;
+            if (vol > 30) vol = 30;
+            char vtxt[16];
+            char *vp = append_uint(vtxt, vtxt + sizeof(vtxt) - 1, (unsigned int)vol, 1);
+            vp = append_str(vp, vtxt + sizeof(vtxt) - 1, "/30");
+            const char *disp = vtxt;
+            if (st->vol_muted && cfg->lbl_muted[0] &&
+                fb_text_width(&HOME_FONT_SM, cfg->lbl_muted) <= 34) {
+                disp = cfg->lbl_muted;
+            }
+
+            fb_draw_text_ellipsis(fb, &HOME_FONT_MD, label_x, text_y, 118, fg, item_label(cfg, id));
+            draw_slider(fb, row_x + row_w - 10, ry + PILL_H / 2,
+                        st->vol_muted ? 0 : vol, 30, selected, cfg, sub_fg, disp);
         } else {
             fb_draw_text_ellipsis(fb, &HOME_FONT_MD, label_x, text_y, row_w - 24, fg, item_label(cfg, id));
         }
@@ -390,7 +411,7 @@ void home_menu_draw_card(const HomeFb *fb, const HomeMenuState *st)
     fb_draw_text(fb, &HOME_FONT_SM, x + pad_x, ft_y, cfg->text_dim, "HOME");
 
     HomeMenuItemId cur_id = st->items[st->sel];
-    int show_lr = (cur_id == HM_ITEM_BRIGHTNESS);
+    int show_lr = (cur_id == HM_ITEM_BRIGHTNESS || cur_id == HM_ITEM_VOLUME);
 
     int back_w = fb_text_width(&HOME_FONT_SM, cfg->lbl_back);
     int sel_w  = fb_text_width(&HOME_FONT_SM, cfg->lbl_select);
@@ -435,6 +456,11 @@ HomeMenuAction home_menu_on_lr(HomeMenuState *st, int dir, int *out_delta)
         if (out_delta)
             *out_delta = dir > 0 ? 1 : -1;
         return HM_ACT_BRIGHT_DELTA;
+    }
+    if (st->items[st->sel] == HM_ITEM_VOLUME) {
+        if (out_delta)
+            *out_delta = dir > 0 ? 1 : -1;
+        return HM_ACT_VOL_DELTA;
     }
     return HM_ACT_NONE;
 }

@@ -10,6 +10,7 @@ typedef enum {
     HM_ITEM_RESUME = 0,
     HM_ITEM_QUIT,
     HM_ITEM_BRIGHTNESS,
+    HM_ITEM_VOLUME,
     HM_ITEM_MAX
 } HomeMenuItemId;
 
@@ -17,7 +18,8 @@ typedef enum {
     HM_ACT_NONE = 0,
     HM_ACT_RESUME,
     HM_ACT_QUIT,
-    HM_ACT_BRIGHT_DELTA
+    HM_ACT_BRIGHT_DELTA,
+    HM_ACT_VOL_DELTA
 } HomeMenuAction;
 
 typedef struct {
@@ -29,6 +31,10 @@ typedef struct {
     int has_brightness;
     int brightness;     /* 0..3 (or higher if custom level) */
     int brightness_max; /* usually 3 (displays as 1..4) */
+
+    int has_volume;
+    int volume;         /* 0..30 (PSP_IMPOSE_MAIN_VOLUME) */
+    int vol_muted;      /* 1 if muted before menu opened (cleared when adjusted) */
 
     int bat_present;
     int bat_pct;        /* 0..100 or -1 */

@@ -130,6 +130,8 @@ static void build_home_cfg(HomeThemeConfig *c)
     else
         copy_label(c->lbl_quit, sizeof(c->lbl_quit), S_HOME_QUIT, "Quit Game");
     copy_label(c->lbl_brightness, sizeof(c->lbl_brightness), S_BRIGHTNESS, "Brightness");
+    copy_label(c->lbl_volume, sizeof(c->lbl_volume), S_VOLUME, "Volume");
+    copy_label(c->lbl_muted, sizeof(c->lbl_muted), S_HOME_MUTED, "Muted");
     copy_label(c->lbl_select, sizeof(c->lbl_select), S_SELECT, "Select");
     copy_label(c->lbl_back, sizeof(c->lbl_back), S_BACK, "Back");
 

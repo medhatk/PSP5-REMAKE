@@ -6,7 +6,7 @@
 #include <stddef.h>
 
 #define HOME_CFG_MAGIC   0x4D483550u /* "P5HM" */
-#define HOME_CFG_VERSION 3u
+#define HOME_CFG_VERSION 4u
 
 #define HOME_RGBA(r, g, b, a) \
     ((uint32_t)(r) | ((uint32_t)(g) << 8) | ((uint32_t)(b) << 16) | ((uint32_t)(a) << 24))
@@ -48,6 +48,8 @@ typedef struct {
     char lbl_resume[32];
     char lbl_quit[32];
     char lbl_brightness[24];
+    char lbl_volume[24];
+    char lbl_muted[16];
     char lbl_select[16];
     char lbl_back[16];
 } HomeThemeConfig;
