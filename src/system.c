@@ -665,6 +665,12 @@ int sys_usb_start(void)
     static int loaded;
     if (s_usb_on || !s_has_ark)
         return s_usb_on;
+    /* Gate on usbnet presence, not USBNET_STATE's BUS bit (sys_usbnet_state() & 2):
+     * USBNET_BUS is only set once PSP_USB_CONNECTION_ESTABLISHED (0x002) is up,
+     * whereas sceUsbStart(USBStor) already fails with 0x80243101 at st=111 while
+     * usbnet.prx is loaded (issue #12). */
+    if (sys_usbnet_version() > 0)
+        return SYS_USB_USBNET;
     u32 pid = usb_pid();
     s_usb_last = -1;
     s_cable_since = 0;

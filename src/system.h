@@ -101,6 +101,7 @@ void sys_storage(SysStorage *out);
  *   (no brightness or CPU/bus clock changes). */
 void sys_keep_awake(void);
 
+#define SYS_USB_USBNET (-1)
 int sys_usb_start(void);
 void sys_usb_stop(void);
 /* 0 = av, 1 = aktiv men ingen kabel, 2 = ansluten till dator */

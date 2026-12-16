@@ -73,6 +73,7 @@ static const char *const T[S_COUNT][NL] = {
                       "Извлеките PSP на компьютере перед выходом", "終了する前にパソコンでPSPを取り出してください" },
     [S_USB_EXIT] = { "Exit USB", "Avsluta USB", "USB beenden", "Quitter USB", "Salir de USB", "Esci da USB",
                      "USB afsluiten", "Sair do USB", "Выйти из USB", "USBを終了" },
+    [S_USB_USBNET] = { "USB mode needs usbnet off. Disable usbnet in ARK settings and try again." },
     [S_SELECT] = { "Select", "Välj", "Auswählen", "Choisir", "Elegir", "Seleziona", "Kiezen", "Escolher", "Выбрать", "決定" },
     [S_BACK] = { "Back", "Tillbaka", "Zurück", "Retour", "Atrás", "Indietro", "Terug", "Voltar", "Назад", "戻る" },
     [S_YES] = { "Yes", "Ja", "Ja", "Oui", "Sí", "Sì", "Ja", "Sim", "Да", "はい" },

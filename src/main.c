@@ -332,14 +332,16 @@ static void usb_mode(void)
 {
     gfx_init();
     font_init(lang_needs_cjk());
-    if (!sys_usb_start()) {
+    int usb_r = sys_usb_start();
+    if (!usb_r) {
         gfx_term();
         font_term();
         return;
     }
+    int blocked = usb_r == SYS_USB_USBNET;
     u32 old = ~0u; /* ignorera knappen som startade läget (✕ eller ○), issue #10 */
     float t = 0;
-    s_usb_mode = 1;
+    s_usb_mode = !blocked;
     while (s_running) {
         UiInput in;
         read_pad(&in, &old, 0);
@@ -348,7 +350,7 @@ static void usb_mode(void)
         t += 1 / 60.0f;
         osd_update(1 / 60.0f);
 
-        int state = sys_usb_state();
+        int state = blocked ? 0 : sys_usb_state();
         const Theme *th = theme_cur();
         gfx_begin(THEME_INK(th, panel_alt, RGBA(20, 20, 24, 255)));
         static const float neutral[3] = { 120, 120, 120 };
@@ -358,16 +360,26 @@ static void usb_mode(void)
         text_draw(28, 34, 0.95f, 0, usb_main, ALIGN_LEFT, L(S_USB_MODE));
         float pulse = g_reduce_motion ? 0.85f : (0.6f + 0.4f * sinf(t * 3));
         u32 ring_base = th->ink && th->ink->dark ? th->ink->border_hi : THEME_INK(th, shadow, RGBA(255, 255, 255, 255));
-        gfx_circle(SCREEN_W / 2, 120, 26, COLOR_ALPHA(ring_base, state == 2 ? (th->ink ? 70 : 40) : (int)((th->ink ? 55 : 30) * pulse)));
-        u32 ok_col = THEME_INK(th, ok, RGBA(120, 220, 150, 255));
-        u32 wait_col = THEME_INK(th, fg_hi, RGBA(236, 236, 240, 255));
-        gfx_circle(SCREEN_W / 2, 120, 9, state == 2 ? ok_col : COLOR_ALPHA(wait_col, (int)(255 * pulse)));
-        text_draw(SCREEN_W / 2, 176, 0.75f, 0, usb_main, ALIGN_CENTER,
-                  L(state == 2 ? S_USB_CONNECTED : S_USB_WAITING));
-        text_draw(SCREEN_W / 2, 196, 0.56f, 0, usb_dim, ALIGN_CENTER,
-                  L(S_USB_EJECT));
+        if (blocked) {
+            u32 warn_col = THEME_INK(th, warn, RGBA(235, 190, 95, 255));
+            gfx_circle(SCREEN_W / 2, 114, 26, COLOR_ALPHA(ring_base, th->ink ? 70 : 40));
+            gfx_circle(SCREEN_W / 2, 114, 9, warn_col);
+            char lines[4][96];
+            int nl = text_wrap(L(S_USB_USBNET), 0.64f, SCREEN_W - 72.0f, lines, 4);
+            for (int i = 0; i < nl; i++)
+                text_draw(SCREEN_W / 2, 170.0f + i * 20.0f, 0.64f, 0, usb_main, ALIGN_CENTER, lines[i]);
+        } else {
+            gfx_circle(SCREEN_W / 2, 120, 26, COLOR_ALPHA(ring_base, state == 2 ? (th->ink ? 70 : 40) : (int)((th->ink ? 55 : 30) * pulse)));
+            u32 ok_col = THEME_INK(th, ok, RGBA(120, 220, 150, 255));
+            u32 wait_col = THEME_INK(th, fg_hi, RGBA(236, 236, 240, 255));
+            gfx_circle(SCREEN_W / 2, 120, 9, state == 2 ? ok_col : COLOR_ALPHA(wait_col, (int)(255 * pulse)));
+            text_draw(SCREEN_W / 2, 176, 0.75f, 0, usb_main, ALIGN_CENTER,
+                      L(state == 2 ? S_USB_CONNECTED : S_USB_WAITING));
+            text_draw(SCREEN_W / 2, 196, 0.56f, 0, usb_dim, ALIGN_CENTER,
+                      L(S_USB_EJECT));
+        }
         {
-            const char *exit_lbl = L(S_USB_EXIT);
+            const char *exit_lbl = L(blocked ? S_BACK : S_USB_EXIT);
             float ew = 18.0f + text_width(0.58f, 0, exit_lbl);
             float ex = (SCREEN_W - ew) * 0.5f;
             int back_btn = sys_confirm_is_circle() ? BTN_CROSS : BTN_CIRCLE;
@@ -381,7 +393,8 @@ static void usb_mode(void)
         gfx_end();
     }
     s_usb_mode = 0;
-    sys_usb_stop();
+    if (!blocked)
+        sys_usb_stop();
     s_sleeping = s_resumed = 0; /* viloläge under USB-läget: ingen startskärm efteråt */
     font_term();
     gfx_term();
