@@ -2,6 +2,8 @@
 
 # PSP5 REMAKE
 
+> **Note:** PSP5 REMAKE is a fork of [psp5](https://github.com/08Weber/psp5) by **08Weber**, who built the original launcher. This fork develops and improves on his work and takes the necessary fixes and improvements from upstream as they land. All credit for the original project goes to him. Both projects are licensed under GPL-3.0.
+
 **A modern game launcher for the PSP, built for ARK-4 and ARK-5.**
 
 **English** · [العربية](README.ar.md)
