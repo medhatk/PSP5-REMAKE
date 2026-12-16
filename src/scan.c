@@ -421,6 +421,96 @@ void scan_remove_front(EntryList *list)
     memmove(&list->items[0], &list->items[1], list->count * sizeof(Entry));
 }
 
+int scan_remove_at(EntryList *list, int index)
+{
+    if (!list || index < 0 || index >= list->count)
+        return 0;
+    list->count--;
+    if (index < list->count)
+        memmove(&list->items[index], &list->items[index + 1], (size_t)(list->count - index) * sizeof(Entry));
+    return 1;
+}
+
+static int is_allowed_iso_path(const char *path)
+{
+    if (!path)
+        return 0;
+    const char *rel = NULL;
+    if (!strncasecmp(path, "ms0:/ISO/", 9))
+        rel = path + 9;
+    else if (!strncasecmp(path, "ef0:/ISO/", 9))
+        rel = path + 9;
+    else
+        return 0;
+    if (!rel[0] || rel[0] == '/')
+        return 0;
+    if (strstr(rel, "..") || strchr(rel, '\\') || strchr(rel, ':') || strstr(rel, "//"))
+        return 0;
+    size_t rlen = strlen(rel);
+    if (rel[rlen - 1] == '/')
+        return 0;
+    const char *base = strrchr(path, '/');
+    if (!base || !base[1] || base[1] == '.')
+        return 0;
+    base++;
+    const char *dot = strrchr(base, '.');
+    if (!dot || dot == base)
+        return 0;
+    return has_ext(base, "iso") || has_ext(base, "cso") || has_ext(base, "zso") || has_ext(base, "dax");
+}
+
+int entry_iso_validate(const Entry *e, u64 *out_size)
+{
+    if (!e || e->type != ENTRY_ISO || !is_allowed_iso_path(e->path))
+        return 0;
+    SceIoStat st;
+    memset(&st, 0, sizeof(st));
+    if (sceIoGetstat(e->path, &st) < 0)
+        return 0;
+    if (FIO_S_ISDIR(st.st_mode))
+        return 0;
+#ifdef FIO_S_ISREG
+    if (!FIO_S_ISREG(st.st_mode))
+        return 0;
+#endif
+    if (st.st_size < 0)
+        return 0;
+    if (out_size)
+        *out_size = (u64)st.st_size;
+    return 1;
+}
+
+static void clear_readonly(const char *path)
+{
+    SceIoStat st;
+    memset(&st, 0, sizeof(st));
+    if (sceIoGetstat(path, &st) < 0)
+        return;
+    st.st_mode |= 0777;
+    sceIoChstat(path, &st,
+#ifdef FIO_CST_MODE
+                FIO_CST_MODE
+#else
+                0x0001
+#endif
+    );
+}
+
+static int remove_file_retry(const char *path)
+{
+    if (sceIoRemove(path) >= 0)
+        return 1;
+    clear_readonly(path);
+    return sceIoRemove(path) >= 0;
+}
+
+int entry_iso_delete(const Entry *e)
+{
+    if (!entry_iso_validate(e, NULL))
+        return 0;
+    return remove_file_retry(e->path);
+}
+
 void entry_cover_key(const Entry *e, char *out, int out_size)
 {
     if ((e->type == ENTRY_ISO || e->type == ENTRY_UMD) && e->game_id[0]) {

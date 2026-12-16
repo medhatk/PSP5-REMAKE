@@ -763,7 +763,7 @@ int main(int argc, char *argv[])
             }
         }
         if (!dark && g_auto_standby && g_auto_standby <= 3 && !in_settings && !in_info && !in_savedata &&
-            ui.launch < 0 && !ui.video_player && idle >= STANDBY_S[g_auto_standby]) {
+            ui.launch < 0 && !ui.del_open && !ui.video_player && idle >= STANDBY_S[g_auto_standby]) {
             start_confirmed();
             int r = standby_mode(&list, &ui, &old);
             last = sceKernelGetSystemTimeWide();
@@ -879,7 +879,7 @@ int main(int argc, char *argv[])
             }
             continue;
         }
-        if (ui.launch < 0)
+        if (ui.launch < 0 && !ui.del_open)
             umd_refresh(&list, &ui);
         int action = ui_update(&ui, &in, dt);
         if (action == UI_SETTINGS) {
@@ -939,6 +939,37 @@ int main(int argc, char *argv[])
             savedata_open(chosen->game_id, chosen->title, sys_confirm_is_circle());
             sound_play(SND_DETAIL_IN);
             in_savedata = 1;
+            continue;
+        }
+        if (action == UI_DELETE) {
+            Entry target = ui.del_entry;
+            int idx = ui.del_idx;
+            ui.del_idx = -1;
+            if (idx < 0 || idx >= list.count || strcmp(list.items[idx].path, target.path) != 0) {
+                idx = -1;
+                for (int k = 0; k < list.count; k++) {
+                    if (list.items[k].type == ENTRY_ISO && strcmp(list.items[k].path, target.path) == 0) {
+                        idx = k;
+                        break;
+                    }
+                }
+            }
+            preview_want(NULL, -1);
+            preview_stop();
+            loader_stop();
+            if (idx >= 0 && entry_iso_delete(&target)) {
+                scan_remove_at(&list, idx);
+                sceIoRemove(s_list_cache);
+                loader_start(&list);
+                ui_relist_removed(&ui, idx);
+                ui_toast(&ui, L(S_DEL_GAME_DONE));
+                sound_play(SND_TOAST);
+            } else {
+                loader_start(&list);
+                ui_reset_loader_view(&ui);
+                ui_toast(&ui, L(S_DEL_GAME_FAILED));
+                sound_play(SND_ERROR);
+            }
             continue;
         }
         if (action == UI_LAUNCH && ui_selected(&ui) >= 0) {

@@ -53,9 +53,16 @@ typedef void (*ScanProgress)(int done, const char *name);
 void scan_all(EntryList *list, const char *self_path, const char *cache_file, ScanProgress progress);
 void scan_free(EntryList *list);
 
-/* Lägger in en post först i listan (UMD-skivan) / tar bort den första. */
+/* Lägger in en post först i listan (UMD-skivan) / tar bort den första / tar bort på godtycklig plats. */
 int scan_insert_front(EntryList *list, const Entry *e);
 void scan_remove_front(EntryList *list);
+int scan_remove_at(EntryList *list, int index);
+
+/* Strict validation + real file size (sceIoGetstat) for deleting an ENTRY_ISO file.
+ * Returns 1 if valid (ms0:/ISO/ or ef0:/ISO/, no "..", existing regular file, .iso/.cso/.zso/.dax). */
+int entry_iso_validate(const Entry *e, u64 *out_size);
+/* Validates and deletes an ENTRY_ISO file on disk (clears read-only if needed). 1 = deleted. */
+int entry_iso_delete(const Entry *e);
 
 /* Titel och spel-ID ur en PARAM.SFO. */
 void entry_read_sfo(Entry *e, const u8 *sfo, u32 size);

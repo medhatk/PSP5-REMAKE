@@ -79,6 +79,10 @@ typedef enum {
     S_ARTISTS, S_ALBUM_ARTISTS, S_UNKNOWN_ALBUM,
     /* In-Game HOME Menu plugin */
     S_INGAME_HOME, S_HOME_RESUME, S_HOME_QUIT, S_HOME_EXIT_PSP5, S_HOME_RESTART, S_HOME_MUTED,
+    /* Delete game from launcher */
+    S_DEL_GAME_CONFIRM, S_DEL_GAME_DONE, S_DEL_GAME_FAILED,
+    /* Pictures folder cap */
+    S_PIC_NOT_LOADED, S_PIC_COUNT_OF,
     S_COUNT
 } StrId;
 

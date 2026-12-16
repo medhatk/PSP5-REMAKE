@@ -11,7 +11,8 @@
 /* [medhatk] UI_STANDBY returned by Control Center triggers standby_mode() in main.c */
 enum { UI_NONE, UI_LAUNCH, UI_EXIT, UI_SETTINGS, UI_ACTION /* Control Center: ui->cc_action (SA_*) */, UI_STANDBY,
        UI_INFO /* options menu -> Information: main.c opens info_open() for ui_selected() */,
-       UI_SAVEDATA /* options menu -> Saved Data: main.c opens savedata_open() filtered by game_id */ };
+       UI_SAVEDATA /* options menu -> Saved Data: main.c opens savedata_open() filtered by game_id */,
+       UI_DELETE /* options menu -> Delete confirmed: main.c deletes snapshotted ui->del_entry */ };
 enum { TAB_GAMES, TAB_APPS, TAB_LIBRARY, TAB_MUSIC, TAB_PICTURES, TAB_MEDIA, TAB_VIDEO, TAB_SEARCH, TAB_COUNT };
 
 typedef struct {
@@ -92,12 +93,17 @@ typedef struct {
     float cover_fade;
 
     /* bilder (TAB_PICTURES) */
+    int pic_folder;          /* -1 = folder cards, >= 0 = open folder index */
+    int pic_folder_sel;
+    int pic_folder_target;
+    float pic_folder_scroll;
+    char pic_folder_path[192];
     int pic_sel;
     float pic_scroll;
     int pic_target;
     float pic_still;
     Texture *pic_tex;
-    int pic_tex_for;     /* bildens index, -1 = ingen */
+    int pic_tex_for;     /* canonical index in s_pics[], -1 = ingen */
     int pic_src_w, pic_src_h;
     char pic_err[128];
     float pic_fade;
@@ -141,6 +147,14 @@ typedef struct {
     int want_info;       /* Information was chosen in the options menu (ui_update returns UI_INFO)  */
     int want_savedata;   /* Saved Data was chosen in the options menu (ui_update returns UI_SAVEDATA) */
     int moving;          /* Flytta: ← → flyttar valt kort i raden (egen ordning, issue #31) */
+
+    /* delete game confirmation modal (ENTRY_ISO only, snapshotted when opened) */
+    int del_open;
+    float del_anim;
+    int del_sel;         /* 0 = Delete, 1 = Cancel (default) */
+    int del_idx;         /* EntryList index snapshotted when modal opened */
+    Entry del_entry;     /* Entry snapshot so confirm never re-indexes */
+    u64 del_size;        /* real file size from sceIoGetstat */
 
     /* spelets logga (PIC0) – laddas och tonas in med bakgrunden */
     Texture *logo_cur;
@@ -204,6 +218,11 @@ void ui_video_player_close(Ui *ui);
 /* Spellistan har ändrats först (UMD-skivan togs ut och/eller sattes i).
  * Bygger om flikarna och behåller markeringen. Laddaren ska redan vara omstartad. */
 void ui_relist(Ui *ui, int removed_front, int added_front);
+/* En post på godtyckligt index har tagits bort (t.ex. raderad ISO). Flyttar metadata,
+ * bygger om flikarna, klämmer markeringen och återställer laddarens vy. */
+void ui_relist_removed(Ui *ui, int removed_idx);
+/* Återställer laddarens aktiva vy och fokus efter loader_stop() + loader_start(). */
+void ui_reset_loader_view(const Ui *ui);
 int ui_update(Ui *ui, const UiInput *in, float dt);
 void ui_draw(Ui *ui);
 /* Enhetlig topprad (Games, Apps, Library, Music, kugghjul, batteri, klocka) som delas med inställningarna. */

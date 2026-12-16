@@ -65,6 +65,16 @@
 #define MROWS         7
 #define PANEL_X       274.0f
 
+/* bilder: mappkortsrutnät */
+#define PGRID_COLS     4
+#define PGRID_VIS_ROWS 2
+#define PGRID_X        18.0f
+#define PGRID_Y        58.0f
+#define PGRID_CARD_W   100.0f
+#define PGRID_CARD_H   62.0f
+#define PGRID_GAP_X    14.0f
+#define PGRID_ROW_H    90.0f
+
 /* musik: låtlista / album- & mapprutnät till vänster, "spelas nu" till höger */
 #define MUSIC_LIST_X   12.0f
 #define MUSIC_LIST_Y   36.0f
@@ -702,12 +712,16 @@ static void switch_tab(Ui *ui, int tab)
         if (ui->sel[TAB_MEDIA] >= nm)
             ui->sel[TAB_MEDIA] = nm - 1;
     }
-    if (ui->tab == TAB_PICTURES && tab != TAB_PICTURES && ui->pic_tex) {
-        tex_free(ui->pic_tex);
-        ui->pic_tex = NULL;
+    if (ui->tab == TAB_PICTURES && tab != TAB_PICTURES) {
+        if (ui->pic_tex) {
+            tex_free(ui->pic_tex);
+            ui->pic_tex = NULL;
+        }
         ui->pic_tex_for = -1;
         ui->pic_src_w = ui->pic_src_h = 0;
         ui->pic_err[0] = 0;
+        ui->pic_folder = -1;
+        ui->pic_folder_path[0] = 0;
     }
     ui->tab_prev = ui->tab;
     ui->tab = tab;
@@ -777,6 +791,8 @@ void ui_ensure_visible_tab(Ui *ui)
         ui->music_panel_focus = 0;
         ui->music_panel_guard = 0;
         ui->pic_viewing = 0;
+        ui->pic_folder = -1;
+        ui->pic_folder_path[0] = 0;
         ui->vid_viewing = 0;
         ui->menu_open = 0;
         ui->cat_open = 0;
@@ -928,9 +944,12 @@ void ui_init(Ui *ui, const EntryList *list, int confirm_circle, int can_launch)
     ui->label_for = -999;
     ui->lib_label_for = -2;
     ui->cover_for = -2;
+    ui->pic_folder = -1;
     ui->pic_tex_for = -1;
     ui->vid_thumb_for = -1;
     ui->search_launch_idx = -1;
+    ui->del_idx = -1;
+    ui->del_sel = 1;
     ui->intro = g_reduce_motion ? 1.0f : 0.0f;
     ui->tab_anim = 1;
     ui->music_view = 1; /* album/folder cover grid is the default screen in Music */
@@ -1020,9 +1039,105 @@ void ui_relist(Ui *ui, int removed_front, int added_front)
         loader_set_view(view(ui));
 }
 
+void ui_reset_loader_view(const Ui *ui)
+{
+    if (!ui)
+        return;
+    int t = ui->tab < TAB_MUSIC ? ui->tab : TAB_GAMES;
+    loader_set_view(&ui->views[t]);
+    if (ui->views[t].count > 0 && ui->sel[t] >= 0 && ui->sel[t] < ui->views[t].count)
+        loader_focus(ui->sel[t]);
+}
+
+void ui_relist_removed(Ui *ui, int removed_idx)
+{
+    int chosen[TAB_COUNT];
+    int old_sel[TAB_COUNT];
+    if (s_meta && removed_idx >= 0 && removed_idx < s_meta_n) {
+        if (removed_idx + 1 < s_meta_n)
+            memmove(&s_meta[removed_idx], &s_meta[removed_idx + 1],
+                    (size_t)(s_meta_n - removed_idx - 1) * sizeof(Meta));
+        s_meta_n--;
+    }
+    for (int t = 0; t < TAB_COUNT; t++) {
+        LoaderView *v = &ui->views[t];
+        chosen[t] = -1;
+        old_sel[t] = ui->sel[t];
+        if (t < TAB_MUSIC && v->count && v->idx && ui->sel[t] >= 0 && ui->sel[t] < v->count) {
+            int cur = v->idx[ui->sel[t]];
+            if (cur != removed_idx)
+                chosen[t] = cur > removed_idx ? cur - 1 : cur;
+        }
+        free(v->idx);
+        v->idx = NULL;
+        v->count = 0;
+    }
+    build_views(ui);
+    for (int t = 0; t < TAB_MUSIC; t++) {
+        LoaderView *v = &ui->views[t];
+        int found = -1;
+        if (chosen[t] >= 0) {
+            for (int p = 0; p < v->count; p++) {
+                if (v->idx[p] == chosen[t]) {
+                    found = p;
+                    break;
+                }
+            }
+        }
+        if (found >= 0) {
+            ui->sel[t] = found;
+        } else if (v->count > 0) {
+            int clamped = old_sel[t];
+            if (clamped >= v->count)
+                clamped = v->count - 1;
+            if (clamped < 0)
+                clamped = 0;
+            ui->sel[t] = clamped;
+        } else {
+            ui->sel[t] = 0;
+        }
+    }
+    if (ui->tab < TAB_MUSIC)
+        ui->pos = (float)ui->sel[ui->tab];
+    {
+        int lib_cnt = ui->views[TAB_LIBRARY].count;
+        int lib_rows = lib_cnt ? (lib_cnt + GRID_COLS - 1) / GRID_COLS : 1;
+        int max_top = lib_rows > GRID_ROWS ? lib_rows - GRID_ROWS : 0;
+        int cur_row = lib_cnt ? ui->sel[TAB_LIBRARY] / GRID_COLS : 0;
+        if (cur_row < ui->grid_target)
+            ui->grid_target = cur_row;
+        if (cur_row > ui->grid_target + GRID_ROWS - 1)
+            ui->grid_target = cur_row - (GRID_ROWS - 1);
+        if (ui->grid_target > max_top)
+            ui->grid_target = max_top;
+        if (ui->grid_target < 0)
+            ui->grid_target = 0;
+        ui->grid_scroll = (float)ui->grid_target;
+    }
+    if (ui->bg_index == removed_idx) {
+        tex_free(ui->bg_old);
+        tex_free(ui->bg_cur);
+        tex_free(ui->logo_cur);
+        ui->bg_old = ui->bg_cur = ui->logo_cur = NULL;
+        ui->bg_index = -1;
+        ui->bg_fade = 1.0f;
+    } else if (ui->bg_index > removed_idx) {
+        ui->bg_index--;
+    }
+    ui->still = 0;
+    ui->label_for = -999;
+    ui->lib_label_for = -2;
+    ui->menu_open = 0;
+    ui->del_open = 0;
+    ui->del_idx = -1;
+    ui->moving = 0;
+    ui->search_launch_idx = -1;
+    ui_reset_loader_view(ui);
+}
+
 /* □-menyn för valt kort: Fäst, Flytta (i Spel-raden: fästa kort, eller alla när raden visar
  * alla spel – issue #31) och i biblioteket sorteringen */
-enum { MI_PIN, MI_MOVE, MI_TAB, MI_SORT, MI_INFO, MI_SAVEDATA };
+enum { MI_PIN, MI_MOVE, MI_TAB, MI_SORT, MI_INFO, MI_SAVEDATA, MI_DELETE };
 
 static int has_valid_game_id(const Entry *e)
 {
@@ -1037,7 +1152,7 @@ static int has_valid_game_id(const Entry *e)
     return len >= 4;
 }
 
-static int menu_items(const Ui *ui, int out[5])
+static int menu_items(const Ui *ui, int out[8])
 {
     int n = 0;
     int sel = ui_selected(ui);
@@ -1057,18 +1172,20 @@ static int menu_items(const Ui *ui, int out[5])
         out[n++] = MI_SORT;
     if (sel >= 0 && has_valid_game_id(&ui->list->items[sel]))
         out[n++] = MI_SAVEDATA;
+    if (sel >= 0 && ui->list->items[sel].type == ENTRY_ISO)
+        out[n++] = MI_DELETE;
     return n;
 }
 
 static int menu_count(const Ui *ui)
 {
-    int items[5];
+    int items[8];
     return menu_items(ui, items);
 }
 
 static const char *menu_label(const Ui *ui, int k, char *buf, int size)
 {
-    int items[5];
+    int items[8];
     if (k >= menu_items(ui, items)) /* menyn tonas ut och har just tappat en rad */
         return "";
     switch (items[k]) {
@@ -1079,6 +1196,7 @@ static const char *menu_label(const Ui *ui, int k, char *buf, int size)
         return buf;
     case MI_INFO:     return L(S_INFO);
     case MI_SAVEDATA: return L(S_SAVEDATA);
+    case MI_DELETE:   return L(S_F_DELETE);
     }
     snprintf(buf, size, "%s: %s", L(S_SORT), L(ui->lib_sort ? S_SORT_RECENT : S_SORT_NAME));
     return buf;
@@ -1176,8 +1294,10 @@ static void arrange_step(Ui *ui, int dir)
 
 static void menu_choose(Ui *ui)
 {
-    int i = ui_selected(ui), items[5];
-    menu_items(ui, items);
+    int i = ui_selected(ui), items[8];
+    int n = menu_items(ui, items);
+    if (ui->menu_sel < 0 || ui->menu_sel >= n)
+        return;
     switch (items[ui->menu_sel]) {
     case MI_PIN:
         if (!s_meta) { /* inget minne för listan – då går det inte att fästa */
@@ -1198,6 +1318,23 @@ static void menu_choose(Ui *ui)
         ui->menu_open = 0;
         ui->want_savedata = 1; /* ui_update hands UI_SAVEDATA to main.c */
         break;
+    case MI_DELETE: {
+        ui->menu_open = 0;
+        u64 real_size = 0;
+        if (i < 0 || i >= ui->list->count || !entry_iso_validate(&ui->list->items[i], &real_size)) {
+            ui_toast(ui, L(S_DEL_GAME_FAILED));
+            sound_play(SND_ERROR);
+            break;
+        }
+        ui->del_idx = i;
+        ui->del_entry = ui->list->items[i];
+        ui->del_size = real_size;
+        ui->del_sel = 1; /* Cancel focused by default */
+        ui->del_anim = 0.0f;
+        ui->del_open = 1;
+        sound_play(SND_OPEN);
+        break;
+    }
     case MI_TAB:
         move_primary_tab(ui);
         break;
@@ -1256,6 +1393,8 @@ void ui_free(Ui *ui)
     ui->pic_tex = NULL;
     ui->pic_tex_for = -1;
     ui->pic_viewing = 0;
+    ui->pic_folder = -1;
+    ui->pic_folder_path[0] = 0;
     tex_free(ui->vid_thumb);
     ui->vid_thumb = NULL;
     ui->vid_thumb_for = -1;
@@ -2146,39 +2285,108 @@ static void update_music(Ui *ui, const UiInput *in, float dt)
 
 /* --- bildfliken (TAB_PICTURES) --- */
 
-#define MAX_PICS 500
+#define MAX_PICS        500
+#define MAX_PIC_FOLDERS 256
+enum { PIC_DEV_MS0 = 0, PIC_DEV_EF0 = 1 };
+
 typedef struct {
-    char path[160];
+    char path[256];
+    char dir_path[192]; /* exact directory path key so ms0:/PICTURE/X and ef0:/PICTURE/X never merge */
     char title[64];
     char sub[64];
+    int folder_idx;
 } PicItem;
+
+typedef struct {
+    char dir_path[192];
+    char name[64];
+    int first;          /* contiguous slice start in s_pics[] */
+    int count;          /* stored PicItem count in s_pics[first .. first + count) */
+    int total_count;    /* true enumerated count of supported images in this folder */
+    int scan_id;
+    u8 storage;         /* PIC_DEV_MS0 / PIC_DEV_EF0 */
+    u8 dup_name;        /* 1 if another folder shares display name on the other storage */
+} PicFolder;
 
 /* Listorna som visas (bara huvudtråden rör dem) och listorna som bakgrundstråden fyller */
 static PicItem *s_pics, *s_scan_pics;
 static int s_npics, s_pics_cap, s_scan_npics, s_scan_pics_cap;
+static PicFolder *s_pic_folders, *s_scan_folders;
+static int s_npic_folders, s_pic_folders_cap, s_scan_nfolders, s_scan_folders_cap;
 static volatile int s_media_quit; /* ui_free: bakgrundsskanningen ska sluta */
+
+static const char *pic_base_name(const char *path)
+{
+    const char *s = strrchr(path, '/');
+    return (s && s[1]) ? s + 1 : path;
+}
+
+static int cmp_pic_folder(const void *a, const void *b)
+{
+    const PicFolder *x = a, *y = b;
+    int c = strcasecmp(x->name, y->name);
+    if (c)
+        return c;
+    if (x->storage != y->storage)
+        return (int)x->storage - (int)y->storage;
+    return strcasecmp(x->dir_path, y->dir_path);
+}
 
 static int cmp_pic(const void *a, const void *b)
 {
     const PicItem *x = a, *y = b;
-    int c = strcasecmp(x->sub, y->sub);
-    return c ? c : strcasecmp(x->title, y->title);
+    if (x->folder_idx != y->folder_idx)
+        return x->folder_idx - y->folder_idx;
+    int c = strcasecmp(pic_base_name(x->path), pic_base_name(y->path));
+    return c ? c : strcasecmp(x->path, y->path);
 }
 
-static void add_pic(const char *path, const char *name, const char *folder, const char *dot)
+static int add_scan_folder(const char *dir_path, const char *name, u8 storage)
 {
+    if (s_scan_nfolders >= MAX_PIC_FOLDERS)
+        return -1;
+    if (s_scan_nfolders >= s_scan_folders_cap) {
+        int ncap = s_scan_folders_cap ? s_scan_folders_cap * 2 : 16;
+        if (ncap > MAX_PIC_FOLDERS)
+            ncap = MAX_PIC_FOLDERS;
+        PicFolder *f = realloc(s_scan_folders, (size_t)ncap * sizeof(*s_scan_folders));
+        if (!f)
+            return -1;
+        s_scan_folders = f;
+        s_scan_folders_cap = ncap;
+    }
+    int idx = s_scan_nfolders++;
+    PicFolder *fl = &s_scan_folders[idx];
+    memset(fl, 0, sizeof(*fl));
+    snprintf(fl->dir_path, sizeof(fl->dir_path), "%s", dir_path);
+    snprintf(fl->name, sizeof(fl->name), "%s", name && name[0] ? name : "PICTURE");
+    fl->scan_id = idx;
+    fl->storage = storage;
+    return idx;
+}
+
+static void add_pic(const char *path, const char *dir_path, const char *name, const char *dot, int fidx)
+{
+    if (fidx < 0 || fidx >= s_scan_nfolders)
+        return;
+    s_scan_folders[fidx].total_count++;
     if (s_scan_npics >= MAX_PICS)
         return;
     if (s_scan_npics >= s_scan_pics_cap) {
         int ncap = s_scan_pics_cap ? s_scan_pics_cap * 2 : 32;
-        PicItem *p = realloc(s_scan_pics, ncap * sizeof(*s_scan_pics));
+        if (ncap > MAX_PICS)
+            ncap = MAX_PICS;
+        PicItem *p = realloc(s_scan_pics, (size_t)ncap * sizeof(*s_scan_pics));
         if (!p)
             return;
         s_scan_pics = p;
         s_scan_pics_cap = ncap;
     }
     PicItem *it = &s_scan_pics[s_scan_npics++];
+    memset(it, 0, sizeof(*it));
     snprintf(it->path, sizeof(it->path), "%s", path);
+    snprintf(it->dir_path, sizeof(it->dir_path), "%s", dir_path);
+    it->folder_idx = fidx;
     int stem = (int)(dot - name);
     if (stem >= (int)sizeof(it->title))
         stem = sizeof(it->title) - 1;
@@ -2188,29 +2396,34 @@ static void add_pic(const char *path, const char *name, const char *folder, cons
     for (const char *e = dot + 1; *e && k < 5; e++)
         ext[k++] = (*e >= 'a' && *e <= 'z') ? *e - 32 : *e;
     ext[k] = 0;
-    if (folder && folder[0])
-        snprintf(it->sub, sizeof(it->sub), "%s  ·  %s", folder, ext);
-    else
-        snprintf(it->sub, sizeof(it->sub), "%s", ext);
+    snprintf(it->sub, sizeof(it->sub), "%s", ext);
+    s_scan_folders[fidx].count++;
 }
 
-static void scan_pic_dir(const char *dir, const char *folder, int depth)
+static void scan_pic_dir(const char *dir, const char *folder_name, u8 storage, int depth)
 {
     SceUID d = sceIoDopen(dir);
     if (d < 0)
         return;
     SceIoDirent ent;
-    char path[160];
+    char path[256];
+    int fidx = -1;
     memset(&ent, 0, sizeof(ent));
-    while (!s_media_quit && sceIoDread(d, &ent) > 0 && s_scan_npics < MAX_PICS) {
+    /* Never stop early on stored-path caps: always enumerate subdirs and count every image.
+     * Never stat or open individual image files during scanning. */
+    while (!s_media_quit && sceIoDread(d, &ent) > 0) {
         if (ent.d_name[0] != '.' && snprintf(path, sizeof(path), "%s/%s", dir, ent.d_name) < (int)sizeof(path)) {
             if (FIO_S_ISDIR(ent.d_stat.st_mode)) {
                 if (depth < 2)
-                    scan_pic_dir(path, ent.d_name, depth + 1);
+                    scan_pic_dir(path, ent.d_name, storage, depth + 1);
             } else {
                 const char *dot = strrchr(ent.d_name, '.');
-                if (dot && dot != ent.d_name && img_is_supported_ext(ent.d_name))
-                    add_pic(path, ent.d_name, folder, dot);
+                if (dot && dot != ent.d_name && img_is_supported_ext(ent.d_name)) {
+                    if (fidx < 0)
+                        fidx = add_scan_folder(dir, folder_name, storage);
+                    if (fidx >= 0)
+                        add_pic(path, dir, ent.d_name, dot, fidx);
+                }
             }
         }
         memset(&ent, 0, sizeof(ent));
@@ -2221,22 +2434,72 @@ static void scan_pic_dir(const char *dir, const char *folder, int depth)
 static void scan_pics(void)
 {
     static const char *const dirs[] = { "PICTURE", "PSP/PHOTO", "PSP/SCREENSHOT" };
+    static const char *const root_names[] = { "PICTURE", "PHOTO", "SCREENSHOT" };
     for (int d = 0; d < 2; d++) {
         if (d == 0 && sys_ms_is_ef())
             continue;
         const char *dev = d == 0 ? "ms0:" : "ef0:";
+        u8 storage = d == 0 ? PIC_DEV_MS0 : PIC_DEV_EF0;
         for (int k = 0; k < 3; k++) {
             char root[64];
             snprintf(root, sizeof(root), "%s/%s", dev, dirs[k]);
-            scan_pic_dir(root, k == 0 ? "" : (k == 1 ? "PHOTO" : "SCREENSHOT"), 0);
+            scan_pic_dir(root, root_names[k], storage, 0);
         }
     }
+    if (s_scan_nfolders > 1)
+        qsort(s_scan_folders, (size_t)s_scan_nfolders, sizeof(*s_scan_folders), cmp_pic_folder);
+
+    /* Flag folders whose display name exists on both ms0: and ef0: */
+    for (int i = 0; i < s_scan_nfolders; i++) {
+        for (int j = i + 1; j < s_scan_nfolders; j++) {
+            if (s_scan_folders[i].storage != s_scan_folders[j].storage &&
+                !strcasecmp(s_scan_folders[i].name, s_scan_folders[j].name)) {
+                s_scan_folders[i].dup_name = 1;
+                s_scan_folders[j].dup_name = 1;
+            }
+        }
+    }
+
+    int remap[MAX_PIC_FOLDERS];
+    for (int i = 0; i < MAX_PIC_FOLDERS; i++)
+        remap[i] = -1;
+    for (int i = 0; i < s_scan_nfolders; i++) {
+        if (s_scan_folders[i].scan_id >= 0 && s_scan_folders[i].scan_id < MAX_PIC_FOLDERS)
+            remap[s_scan_folders[i].scan_id] = i;
+        s_scan_folders[i].first = 0;
+        s_scan_folders[i].count = 0;
+    }
+    for (int i = 0; i < s_scan_npics; i++) {
+        int oid = s_scan_pics[i].folder_idx;
+        s_scan_pics[i].folder_idx = (oid >= 0 && oid < MAX_PIC_FOLDERS) ? remap[oid] : -1;
+    }
     if (s_scan_npics > 1)
-        qsort(s_scan_pics, s_scan_npics, sizeof(*s_scan_pics), cmp_pic);
+        qsort(s_scan_pics, (size_t)s_scan_npics, sizeof(*s_scan_pics), cmp_pic);
+
+    /* Build contiguous [first, first + count) slices in s_scan_pics[] */
+    for (int i = 0; i < s_scan_npics; i++) {
+        int fi = s_scan_pics[i].folder_idx;
+        if (fi >= 0 && fi < s_scan_nfolders) {
+            if (s_scan_folders[fi].count == 0)
+                s_scan_folders[fi].first = i;
+            s_scan_folders[fi].count++;
+        }
+    }
 }
 
 int ui_pic_count(void) { return s_npics; }
 const char *ui_pic_path(int i) { return i >= 0 && i < s_npics ? s_pics[i].path : ""; }
+
+static void pic_clear_tex(Ui *ui)
+{
+    if (ui->pic_tex) {
+        tex_free(ui->pic_tex);
+        ui->pic_tex = NULL;
+    }
+    ui->pic_tex_for = -1;
+    ui->pic_src_w = ui->pic_src_h = 0;
+    ui->pic_err[0] = 0;
+}
 
 static void set_pic_wallpaper(Ui *ui, const char *path)
 {
@@ -2252,17 +2515,14 @@ static void set_pic_wallpaper(Ui *ui, const char *path)
 
 static void update_pictures(Ui *ui, const UiInput *in, float dt)
 {
-    int n = s_npics;
-    if (ui->pic_sel >= n)
-        ui->pic_sel = n > 0 ? n - 1 : 0;
-    if (!n) {
+    u32 confirm = ui->confirm_circle ? PSP_CTRL_CIRCLE : PSP_CTRL_CROSS;
+    u32 back_btn = ui->confirm_circle ? PSP_CTRL_CROSS : PSP_CTRL_CIRCLE;
+
+    if (s_npic_folders <= 0) {
+        ui->pic_folder = -1;
+        ui->pic_folder_path[0] = 0;
         ui->pic_viewing = 0;
-        if (ui->pic_tex) {
-            tex_free(ui->pic_tex);
-            ui->pic_tex = NULL;
-            ui->pic_tex_for = -1;
-        }
-        u32 back_btn = ui->confirm_circle ? PSP_CTRL_CROSS : PSP_CTRL_CIRCLE;
+        pic_clear_tex(ui);
         if (ui->intro >= 1 && (in->pressed & back_btn)) {
             switch_tab(ui, g_tab_media ? TAB_MEDIA : TAB_GAMES);
             sound_play(SND_BACK);
@@ -2270,29 +2530,131 @@ static void update_pictures(Ui *ui, const UiInput *in, float dt)
         return;
     }
 
+    if (ui->pic_folder >= s_npic_folders) {
+        ui->pic_folder = -1;
+        ui->pic_folder_path[0] = 0;
+        ui->pic_viewing = 0;
+        pic_clear_tex(ui);
+    }
+
+    /* --- Folder cards screen (pic_folder < 0) --- */
+    if (ui->pic_folder < 0) {
+        int total = s_npic_folders;
+        if (ui->pic_folder_sel >= total)
+            ui->pic_folder_sel = total - 1;
+        if (ui->pic_folder_sel < 0)
+            ui->pic_folder_sel = 0;
+
+        if (ui->intro >= 1 && (in->pressed & back_btn)) {
+            switch_tab(ui, g_tab_media ? TAB_MEDIA : TAB_GAMES);
+            sound_play(SND_BACK);
+            return;
+        }
+        int move = step_input(ui, in, dt, 1);
+        if (move && total > 1) {
+            int next = ui->pic_folder_sel;
+            if (move == 2 || move == -2) {
+                int rows = (total + PGRID_COLS - 1) / PGRID_COLS;
+                int r = ui->pic_folder_sel / PGRID_COLS;
+                int c = ui->pic_folder_sel % PGRID_COLS;
+                r = step_wrap(ui, r, move > 0 ? 1 : -1, rows);
+                next = r * PGRID_COLS + c;
+                if (next >= total)
+                    next = total - 1;
+            } else {
+                next = step_wrap(ui, ui->pic_folder_sel, move, total);
+            }
+            if (next != ui->pic_folder_sel) {
+                ui->pic_folder_sel = next;
+                sound_play(SND_MOVE);
+            }
+        }
+        int row = ui->pic_folder_sel / PGRID_COLS;
+        int max_row = (total - 1) / PGRID_COLS;
+        if (row < ui->pic_folder_target)
+            ui->pic_folder_target = row;
+        if (row > ui->pic_folder_target + PGRID_VIS_ROWS - 1)
+            ui->pic_folder_target = row - (PGRID_VIS_ROWS - 1);
+        int max_top = max_row - (PGRID_VIS_ROWS - 1);
+        if (max_top < 0)
+            max_top = 0;
+        if (ui->pic_folder_target > max_top)
+            ui->pic_folder_target = max_top;
+        if (ui->pic_folder_target < 0)
+            ui->pic_folder_target = 0;
+        ui->pic_folder_scroll = approach(ui->pic_folder_scroll, (float)ui->pic_folder_target, 14.0f, dt);
+
+        if (ui->intro >= 1 && (in->pressed & confirm)) {
+            const PicFolder *f = &s_pic_folders[ui->pic_folder_sel];
+            ui->pic_folder = ui->pic_folder_sel;
+            snprintf(ui->pic_folder_path, sizeof(ui->pic_folder_path), "%s", f->dir_path);
+            ui->pic_sel = 0;
+            ui->pic_target = 0;
+            ui->pic_scroll = 0.0f;
+            ui->pic_still = 0.0f;
+            ui->pic_viewing = 0;
+            pic_clear_tex(ui);
+            sound_play(SND_DETAIL_IN);
+        }
+        return;
+    }
+
+    /* --- Inside open folder (pic_folder >= 0) --- */
+    const PicFolder *folder = &s_pic_folders[ui->pic_folder];
+    int n = folder->count;
+    if (n <= 0) {
+        ui->pic_viewing = 0;
+        ui->pic_sel = 0;
+        ui->pic_target = 0;
+        ui->pic_scroll = 0.0f;
+        pic_clear_tex(ui);
+        if (ui->intro >= 1 && (in->pressed & back_btn)) {
+            ui->pic_folder = -1;
+            ui->pic_folder_path[0] = 0;
+            sound_play(SND_DETAIL_OUT);
+        }
+        return;
+    }
+    if (ui->pic_sel >= n)
+        ui->pic_sel = n - 1;
+    if (ui->pic_sel < 0)
+        ui->pic_sel = 0;
+
     if (ui->pic_viewing) {
         if (in->pressed & ~(PSP_CTRL_CIRCLE | PSP_CTRL_CROSS))
             ui->fs_hud = 3.2f;
         else
             ui->fs_hud = fmaxf(0.0f, ui->fs_hud - dt);
-        int dir = (in->pressed & PSP_CTRL_RIGHT) ? 1 : (in->pressed & PSP_CTRL_LEFT) ? -1 : 0;
-        if (dir) {
+        int dir = 0;
+        if (in->pressed & (PSP_CTRL_RTRIGGER | PSP_CTRL_RIGHT))
+            dir = 1;
+        else if (in->pressed & (PSP_CTRL_LTRIGGER | PSP_CTRL_LEFT))
+            dir = -1;
+        if (dir && n > 1) {
             ui->pic_sel = (ui->pic_sel + dir + n) % n;
             ui->pic_still = 1.0f;
             sound_play(SND_TILE);
         }
         if (in->pressed & PSP_CTRL_SQUARE)
-            set_pic_wallpaper(ui, s_pics[ui->pic_sel].path);
+            set_pic_wallpaper(ui, s_pics[folder->first + ui->pic_sel].path);
         else if (in->pressed & (PSP_CTRL_CIRCLE | PSP_CTRL_CROSS)) {
             ui->pic_viewing = 0;
             sound_play(SND_CLOSE);
         }
     } else {
-        u32 back_btn = ui->confirm_circle ? PSP_CTRL_CROSS : PSP_CTRL_CIRCLE;
         if (ui->intro >= 1 && (in->pressed & back_btn)) {
-            switch_tab(ui, g_tab_media ? TAB_MEDIA : TAB_GAMES);
-            sound_play(SND_BACK);
+            ui->pic_folder = -1;
+            ui->pic_folder_path[0] = 0;
+            ui->pic_viewing = 0;
+            pic_clear_tex(ui);
+            sound_play(SND_DETAIL_OUT);
             return;
+        }
+        int lr = (in->pressed & PSP_CTRL_RTRIGGER) ? 1 : (in->pressed & PSP_CTRL_LTRIGGER) ? -1 : 0;
+        if (lr && n > 1) {
+            ui->pic_sel = (ui->pic_sel + lr + n) % n;
+            ui->pic_still = 0.0f;
+            sound_play(SND_TILE);
         }
         UiInput vert = *in;
         vert.held &= ~(PSP_CTRL_LEFT | PSP_CTRL_RIGHT);
@@ -2307,9 +2669,9 @@ static void update_pictures(Ui *ui, const UiInput *in, float dt)
             }
         }
         if (ui->intro >= 1) {
-            u32 confirm = ui->confirm_circle ? PSP_CTRL_CIRCLE : PSP_CTRL_CROSS;
+            int abs_idx = folder->first + ui->pic_sel;
             if (in->pressed & confirm) {
-                if (ui->pic_tex_for == ui->pic_sel && !ui->pic_tex) {
+                if (ui->pic_tex_for == abs_idx && !ui->pic_tex) {
                     ui_toast(ui, ui->pic_err[0] ? ui->pic_err : L(S_PIC_TOO_LARGE));
                     sound_play(SND_ERROR);
                 } else {
@@ -2319,11 +2681,11 @@ static void update_pictures(Ui *ui, const UiInput *in, float dt)
                     sound_play(SND_OPEN);
                 }
             } else if (in->pressed & PSP_CTRL_SQUARE) {
-                if (ui->pic_tex_for == ui->pic_sel && !ui->pic_tex) {
+                if (ui->pic_tex_for == abs_idx && !ui->pic_tex) {
                     ui_toast(ui, ui->pic_err[0] ? ui->pic_err : L(S_PIC_TOO_LARGE));
                     sound_play(SND_ERROR);
                 } else {
-                    set_pic_wallpaper(ui, s_pics[ui->pic_sel].path);
+                    set_pic_wallpaper(ui, s_pics[abs_idx].path);
                 }
             }
         }
@@ -2333,14 +2695,19 @@ static void update_pictures(Ui *ui, const UiInput *in, float dt)
         ui->pic_target = ui->pic_sel;
     if (ui->pic_sel > ui->pic_target + MROWS - 1)
         ui->pic_target = ui->pic_sel - (MROWS - 1);
+    if (ui->pic_target > n - MROWS)
+        ui->pic_target = n > MROWS ? n - MROWS : 0;
+    if (ui->pic_target < 0)
+        ui->pic_target = 0;
     ui->pic_scroll = approach(ui->pic_scroll, ui->pic_target, 14.0f, dt);
 
+    int abs_idx = folder->first + ui->pic_sel;
     ui->pic_still += dt;
-    if (ui->pic_tex_for != ui->pic_sel && (ui->pic_still >= 0.14f || ui->pic_viewing)) {
+    if (ui->pic_tex_for != abs_idx && (ui->pic_still >= 0.14f || ui->pic_viewing)) {
         ImageLoadInfo info;
         tex_free(ui->pic_tex);
-        ui->pic_tex = img_load_texture_file(s_pics[ui->pic_sel].path, SCREEN_W, SCREEN_H, GU_PSM_8888, &info);
-        ui->pic_tex_for = ui->pic_sel;
+        ui->pic_tex = img_load_texture_file(s_pics[abs_idx].path, SCREEN_W, SCREEN_H, GU_PSM_8888, &info);
+        ui->pic_tex_for = abs_idx;
         ui->pic_src_w = info.src_w;
         ui->pic_src_h = info.src_h;
         snprintf(ui->pic_err, sizeof(ui->pic_err), "%s", info.reason);
@@ -2548,7 +2915,7 @@ static void media_thread_end(void)
 }
 
 /* Varje bildruta: byter in färdiga listor och startar en ny skanning när det behövs */
-static void media_poll(const Ui *ui)
+static void media_poll(Ui *ui)
 {
     if (s_media_done) {
         media_thread_end();
@@ -2559,13 +2926,58 @@ static void media_poll(const Ui *ui)
         s_pics = s_scan_pics;
         s_npics = s_scan_npics;
         s_pics_cap = s_scan_pics_cap;
+        free(s_pic_folders);
+        s_pic_folders = s_scan_folders;
+        s_npic_folders = s_scan_nfolders;
+        s_pic_folders_cap = s_scan_folders_cap;
         free(s_vids);
         s_vids = s_scan_vids;
         s_nvids = s_scan_nvids;
         s_vids_cap = s_scan_vids_cap;
         s_scan_pics = NULL;
+        s_scan_folders = NULL;
         s_scan_vids = NULL;
-        s_scan_npics = s_scan_pics_cap = s_scan_nvids = s_scan_vids_cap = 0;
+        s_scan_npics = s_scan_pics_cap = 0;
+        s_scan_nfolders = s_scan_folders_cap = 0;
+        s_scan_nvids = s_scan_vids_cap = 0;
+
+        /* Re-match open picture folder by dir_path and clamp selection */
+        if (ui) {
+            if (ui->pic_folder >= 0 && ui->pic_folder_path[0]) {
+                int found = -1;
+                for (int g = 0; g < s_npic_folders; g++) {
+                    if (!strcasecmp(s_pic_folders[g].dir_path, ui->pic_folder_path)) {
+                        found = g;
+                        break;
+                    }
+                }
+                ui->pic_folder = found;
+                if (found >= 0) {
+                    int fc = s_pic_folders[found].count;
+                    if (fc > 0) {
+                        if (ui->pic_sel >= fc)
+                            ui->pic_sel = fc - 1;
+                        if (ui->pic_sel < 0)
+                            ui->pic_sel = 0;
+                    } else {
+                        ui->pic_viewing = 0;
+                        ui->pic_sel = 0;
+                    }
+                } else {
+                    ui->pic_folder = -1;
+                    ui->pic_folder_path[0] = 0;
+                    ui->pic_viewing = 0;
+                    ui->pic_sel = 0;
+                }
+            } else {
+                ui->pic_folder = -1;
+            }
+            if (ui->pic_folder_sel >= s_npic_folders)
+                ui->pic_folder_sel = s_npic_folders > 0 ? s_npic_folders - 1 : 0;
+            if (ui->pic_folder_sel < 0)
+                ui->pic_folder_sel = 0;
+            pic_clear_tex(ui);
+        }
     }
     static int again, umd_gen = -1;
     again |= osd_take_screenshot_done(); /* en ny skärmbild ska synas i Bilder */
@@ -2577,7 +2989,7 @@ static void media_poll(const Ui *ui)
     if (s_media_th < 0 && (!s_media_loaded || again)) {
         again = 0;
         s_media_quit = 0;
-        s_media_th = sceKernelCreateThread("psp5_media", media_thread, 0x30, 0x4000, PSP_THREAD_ATTR_USER, NULL);
+        s_media_th = sceKernelCreateThread("psp5_media", media_thread, 0x30, 0x8000, PSP_THREAD_ATTR_USER, NULL);
         if (s_media_th >= 0 && sceKernelStartThread(s_media_th, 0, NULL) < 0) {
             sceKernelDeleteThread(s_media_th);
             s_media_th = -1;
@@ -2596,14 +3008,21 @@ static void media_free(void)
     free(s_pics);
     s_pics = NULL;
     s_npics = s_pics_cap = 0;
+    free(s_pic_folders);
+    s_pic_folders = NULL;
+    s_npic_folders = s_pic_folders_cap = 0;
     free(s_vids);
     s_vids = NULL;
     s_nvids = s_vids_cap = 0;
     free(s_scan_pics);
+    free(s_scan_folders);
     free(s_scan_vids);
     s_scan_pics = NULL;
+    s_scan_folders = NULL;
     s_scan_vids = NULL;
-    s_scan_npics = s_scan_pics_cap = s_scan_nvids = s_scan_vids_cap = 0;
+    s_scan_npics = s_scan_pics_cap = 0;
+    s_scan_nfolders = s_scan_folders_cap = 0;
+    s_scan_nvids = s_scan_vids_cap = 0;
 }
 
 static int media_loading(void) { return !s_media_loaded; }
@@ -3325,6 +3744,35 @@ int ui_update(Ui *ui, const UiInput *in, float dt)
         ui->toast_time -= dt;
     if (ui->video_player)
         return UI_NONE; /* playback controls are consumed inside the active GU frame */
+    if (ui->del_open) {
+        ui->del_anim = clampf(ui->del_anim + dt * 7.5f * anim_mul, 0.0f, 1.0f);
+        preview_want(NULL, -1);
+        int move = step_input(ui, in, dt, 1);
+        if (move == -1 && ui->del_sel != 0) {
+            ui->del_sel = 0;
+            sound_play(SND_MOVE);
+        } else if (move == 1 && ui->del_sel != 1) {
+            ui->del_sel = 1;
+            sound_play(SND_MOVE);
+        } else if ((move == -2 || move == 2) && ui->repeat_held == 0) {
+            ui->del_sel = !ui->del_sel;
+            sound_play(SND_MOVE);
+        }
+        u32 ok = ui->confirm_circle ? PSP_CTRL_CIRCLE : PSP_CTRL_CROSS;
+        u32 cancel = ui->confirm_circle ? PSP_CTRL_CROSS : PSP_CTRL_CIRCLE;
+        if (in->pressed & cancel) {
+            ui->del_open = 0;
+            ui->del_idx = -1;
+            sound_play(SND_CLOSE);
+        } else if (in->pressed & ok) {
+            ui->del_open = 0;
+            if (ui->del_sel == 0)
+                return UI_DELETE;
+            ui->del_idx = -1;
+            sound_play(SND_CLOSE);
+        }
+        return UI_NONE; /* modal owns all controls while open */
+    }
     if (ui->launch_confirm) {
         ui->launch_confirm_anim = clampf(ui->launch_confirm_anim + dt * 7.5f * anim_mul, 0.0f, 1.0f);
         /* Keep the async background queue moving while the modal owns the controls. */
@@ -3456,7 +3904,7 @@ int ui_update(Ui *ui, const UiInput *in, float dt)
             in = &none;
         }
     }
-    if (ui->tab == TAB_PICTURES && ui->pic_viewing && in != &none) {
+    if (ui->tab == TAB_PICTURES && (ui->pic_viewing || ui->pic_folder >= 0) && in != &none) {
         update_pictures(ui, in, dt);
         in = &none;
     }
@@ -4835,15 +5283,27 @@ static void draw_menu(Ui *ui)
 
     u32 inv = THEME_INK(th, text_inverse, TEXT_MAIN);
     u32 sel_fg = THEME_INK(th, sel_ink, DARK);
+    int items[8];
+    int nitems = menu_items(ui, items);
     for (int k = 0; k < ui->menu_rows; k++) {
         char buf[64];
         const char *item = menu_label(ui, k, buf, sizeof(buf));
+        int is_del = (k < nitems && items[k] == MI_DELETE);
         float ry = y + 26 + k * row;
         int sel = k == ui->menu_sel;
-        if (sel)
-            theme_sel_box(th, x + 6, ry, w - 12, row - 2, 7, with_alpha(LIGHT, 0.95f * a));
-        text_draw(x + 16, ry + 17, text_fit(0.6f, 0.45f, 0, w - 32, item), 0,
-                  with_alpha(sel ? sel_fg : inv, a), ALIGN_LEFT, item);
+        if (is_del) {
+            theme_action_box(th, x + 6, ry, w - 12, row - 2, 7, THEME_ACT_DANGER, sel,
+                             COLOR_ALPHA(LIGHT, 242), 0, a);
+            u32 col = sel ? theme_action_ink(th, THEME_ACT_DANGER, 1, RGBA(200, 50, 40, 255), POPUP_DANGER)
+                          : POPUP_DANGER;
+            text_draw(x + 16, ry + 17, text_fit(0.6f, 0.45f, 0, w - 32, item), 0,
+                      with_alpha(col, a), ALIGN_LEFT, item);
+        } else {
+            if (sel)
+                theme_sel_box(th, x + 6, ry, w - 12, row - 2, 7, with_alpha(LIGHT, 0.95f * a));
+            text_draw(x + 16, ry + 17, text_fit(0.6f, 0.45f, 0, w - 32, item), 0,
+                      with_alpha(sel ? sel_fg : inv, a), ALIGN_LEFT, item);
+        }
     }
 
     float fx = x + 12, fy = y + h - 18;
@@ -4908,10 +5368,17 @@ float ui_draw_key_cap(float x, float y, const char *key, float alpha)
     return key_cap(x, y, key, alpha);
 }
 
-static float hints_width_for(float tab_size)
+static const char *hints_lr_label(const Ui *ui)
+{
+    if (ui && ui->tab == TAB_PICTURES && ui->pic_folder >= 0)
+        return L(S_TAB_PICTURES);
+    return L(S_HINT_TAB);
+}
+
+static float hints_width_for(const Ui *ui, float tab_size)
 {
     float lw = key_cap_width("L"), rw = key_cap_width("R");
-    return lw + 2.0f + rw + 6.0f + text_width(tab_size, 0, L(S_HINT_TAB));
+    return lw + 2.0f + rw + 6.0f + text_width(tab_size, 0, hints_lr_label(ui));
 }
 
 static const char *hints_confirm_label(const Ui *ui)
@@ -4954,7 +5421,7 @@ static float hints_total_width(const Ui *ui)
     const char *tri = hints_triangle_label(ui);
     const char *sel = hints_select_label(ui);
     const char *conf = hints_confirm_label(ui);
-    float base = hints_width_for(0.56f);
+    float base = hints_width_for(ui, 0.56f);
     float sw = tri ? 29.0f + text_width(0.56f, 0, tri) : 0.0f;
     float cw = conf ? 29.0f + text_width(0.56f, 0, conf) : 0.0f;
     float catw = sel ? 12.0f + key_cap_width("SELECT") + 5.0f + text_width(0.56f, 0, sel) : 0.0f;
@@ -4965,7 +5432,7 @@ static void draw_hints(Ui *ui)
 {
     const Theme *t = theme_cur();
     float a = ui->intro * (ui->launch < 0 ? 1 : 1 - smooth(ui->launch * 2));
-    const char *tab = L(S_HINT_TAB);
+    const char *tab = hints_lr_label(ui);
     const char *tri = hints_triangle_label(ui);
     const char *sel = hints_select_label(ui);
     const char *conf = hints_confirm_label(ui);
@@ -5850,14 +6317,222 @@ static void draw_music(Ui *ui)
     }
 }
 
-/* Bildfliken: bildlista till vänster, förhandsvisning med upplösning till höger, helskärm med ✕ */
+/* Bildfliken: mappkort (nivå 0) eller bildlista + förhandsvisning i vald mapp (nivå 1), helskärm med ✕ */
+static void draw_pic_folder_tile(const Ui *ui, int idx, const PicFolder *f,
+                                 float x, float y, int selected, float dt, float a, float art_a,
+                                 float cx, float cy, float cw, float ch)
+{
+    const Theme *th = theme_cur();
+    float grow = selected ? 1.05f : 1.0f;
+    float tw = PGRID_CARD_W * grow;
+    float th_c = PGRID_CARD_H * grow;
+    float tx = x - (tw - PGRID_CARD_W) * 0.5f;
+    float ty = y - (th_c - PGRID_CARD_H) * 0.5f;
+    float rad = 8.0f * grow;
+
+    if (selected && !(th->ink && th->ink->no_glow))
+        gfx_glow(tx, ty + 2.0f, tw, th_c, 6.0f, with_alpha(theme_toggle_on(th), 0.35f * a));
+    else
+        gfx_glow(tx, ty + 2.0f, tw, th_c, 4.0f, RGBA(0, 0, 0, (int)(75 * a)));
+
+    unsigned h = hash_str_color(f->dir_path, (unsigned)(idx + 1) * 2654435761u);
+    int r0 = 52 + (h >> 8) % 110, g0 = 58 + (h >> 16) % 110, b0 = 86 + (h >> 24) % 135;
+    gfx_round_rect(tx, ty, tw, th_c, rad, RGBA(r0, g0, b0, (int)(255 * a)));
+    gfx_gradient_v(tx + 2.0f, ty + th_c * 0.42f, tw - 4.0f, th_c * 0.58f - 2.0f,
+                   RGBA(0, 0, 0, 0), RGBA(0, 0, 0, (int)(85 * a)));
+    draw_folder_glyph(tx + tw * 0.5f, ty + th_c * 0.50f, th_c * 0.46f, RGBA(255, 255, 255, (int)(230 * a)));
+
+    /* True total count badge on top-left when folder had zero paths stored past the cap */
+    if (f->total_count > 0 && f->count == 0) {
+        char ctag[16];
+        snprintf(ctag, sizeof(ctag), "%d", f->total_count);
+        float ctag_w = fmaxf(16.0f, text_width(0.38f, 1, ctag) + 8.0f);
+        float bx = tx + 5.0f, by = ty + 5.0f;
+        gfx_round_rect(bx, by, ctag_w, 12.0f, 4.0f, RGBA(12, 16, 24, (int)(185 * a)));
+        text_draw(bx + ctag_w * 0.5f, by + 9.0f, 0.38f, 1, RGBA(242, 244, 248, (int)(240 * a)), ALIGN_CENTER, ctag);
+    }
+
+    /* Storage tag pill when the same folder name exists on both ms0: and ef0: */
+    if (f->dup_name) {
+        const char *tag = f->storage == PIC_DEV_EF0 ? "ef0:" : "ms0:";
+        float tag_w = text_width(0.38f, 1, tag) + 8.0f;
+        float bx = tx + tw - tag_w - 5.0f, by = ty + 5.0f;
+        gfx_round_rect(bx, by, tag_w, 12.0f, 4.0f, RGBA(12, 16, 24, (int)(185 * a)));
+        text_draw(bx + tag_w * 0.5f, by + 9.0f, 0.38f, 1, RGBA(242, 244, 248, (int)(240 * a)), ALIGN_CENTER, tag);
+    }
+
+    if (selected) {
+        u32 sel_col = th->ink ? with_alpha(th->ink->sel_edge, a) : with_alpha(LIGHT, 0.96f * a);
+        gfx_ring(tx - 1.5f, ty - 1.5f, tw + 3.0f, th_c + 3.0f, rad + 1.5f, sel_col);
+    }
+
+    float max_lw = PGRID_CARD_W + 4.0f;
+    float lx = x - 2.0f;
+    u32 tcol = selected ? with_alpha(THEME_INK(th, text, TEXT_MAIN), a)
+                        : with_alpha(ink_over_art(th, th->ink ? th->ink->text : TEXT_MAIN, TEXT_MAIN, art_a), 0.92f * a);
+    u32 scol = ink_over_art(th, COLOR_ALPHA(th->ink ? th->ink->text_dim : TEXT_DIM, (int)(235 * a)),
+                            RGBA(146, 158, 178, (int)(230 * a)), art_a);
+    float label_y = ty + th_c + 10.5f;
+    if (selected) {
+        draw_music_marquee(lx, label_y, 0.45f, 1, tcol, max_lw, f->name,
+                           500000 + idx, dt, cx, cy, cw, ch);
+    } else {
+        char tbuf[64];
+        text_ellipsis(tbuf, sizeof(tbuf), f->name, 0.44f, max_lw);
+        text_draw(lx, label_y, 0.44f, 0, tcol, ALIGN_LEFT, tbuf);
+    }
+    char sub[64], sbuf[64];
+    if (f->total_count > 0 && f->count == 0)
+        snprintf(sub, sizeof(sub), "%s", L(S_PIC_NOT_LOADED));
+    else if (f->count < f->total_count)
+        snprintf(sub, sizeof(sub), L(S_PIC_COUNT_OF), f->count, f->total_count);
+    else
+        snprintf(sub, sizeof(sub), L(S_F_ITEMS), f->total_count);
+    text_ellipsis(sbuf, sizeof(sbuf), sub, 0.37f, max_lw);
+    text_draw(lx, label_y + 9.5f, 0.37f, 0, scol, ALIGN_LEFT, sbuf);
+    (void)ui;
+}
+
+static void draw_pic_folders(Ui *ui, float a, float slide, float art_a)
+{
+    const Theme *th = theme_cur();
+    u32 main_fg = ink_over_art(th, th->ink ? th->ink->text : TEXT_MAIN, TEXT_MAIN, art_a);
+    u32 dim_fg = ink_over_art(th, th->ink ? th->ink->text_dim : TEXT_DIM, TEXT_DIM, art_a);
+    int total = s_npic_folders;
+
+    if (!total && media_loading()) {
+        text_draw(MARGIN, 120, 0.9f, 0, with_alpha(main_fg, a), ALIGN_LEFT, L(S_LOADING_MEDIA));
+        return;
+    }
+    if (!total) {
+        text_draw(MARGIN, 120, 0.9f, 0, with_alpha(main_fg, a), ALIGN_LEFT, L(S_NO_PICTURES));
+        text_draw(MARGIN, 142, 0.62f, 0, with_alpha(dim_fg, a), ALIGN_LEFT, on_root(L(S_HINT_PICTURES)));
+        return;
+    }
+
+    static float last_time = -1.0f;
+    float dt = last_time >= 0.0f ? clampf(ui->time - last_time, 0.0f, 0.1f) : 0.016f;
+    last_time = ui->time;
+
+    /* Header: Pictures + folder count pill */
+    {
+        u32 hcol = th->ink ? COLOR_ALPHA(th->ink->text, (int)(245 * a)) : with_alpha(main_fg, a);
+        text_draw(LIB_MARGIN, 46.0f + slide, 0.58f, 1, with_alpha(main_fg, a), ALIGN_LEFT, L(S_TAB_PICTURES));
+        char cnt[16];
+        snprintf(cnt, sizeof(cnt), "%d", total);
+        float hw = text_width(0.58f, 1, L(S_TAB_PICTURES));
+        float cw = fmaxf(18.0f, text_width(0.45f, 1, cnt) + 12.0f);
+        u32 cbg = th->ink ? COLOR_ALPHA(th->ink->panel, (int)(240 * a)) : COLOR_ALPHA(th->card, (int)(235 * a));
+        gfx_round_rect(LIB_MARGIN + hw + 6.0f, 34.5f + slide, cw, 15.0f, 7.5f, cbg);
+        text_draw(LIB_MARGIN + hw + 6.0f + cw * 0.5f, 45.0f + slide, 0.45f, 1, hcol, ALIGN_CENTER, cnt);
+    }
+
+    float cx = 0.0f, cy = PGRID_Y - 6.0f + slide, cw = SCREEN_W - 12.0f, ch = 186.0f;
+    gfx_clip(cx, cy, cw, ch);
+    int first_row = (int)floorf(ui->pic_folder_scroll) - 1;
+    int last_row = (int)ceilf(ui->pic_folder_scroll) + PGRID_VIS_ROWS;
+    if (first_row < 0)
+        first_row = 0;
+
+    float sel_x = 0.0f, sel_y = 0.0f;
+    int has_sel = 0;
+    for (int r = first_row; r <= last_row; r++) {
+        for (int c = 0; c < PGRID_COLS; c++) {
+            int k = r * PGRID_COLS + c;
+            if (k >= total)
+                break;
+            float x = PGRID_X + c * (PGRID_CARD_W + PGRID_GAP_X);
+            float y = PGRID_Y + (r - ui->pic_folder_scroll) * PGRID_ROW_H + slide;
+            if (y > cy + ch || y + PGRID_ROW_H < cy)
+                continue;
+            if (k == ui->pic_folder_sel) {
+                sel_x = x;
+                sel_y = y;
+                has_sel = 1;
+                continue;
+            }
+            float fade = clampf((cy + ch - y) / 20.0f, 0.0f, 1.0f) * clampf((y + PGRID_ROW_H - cy) / 20.0f, 0.0f, 1.0f);
+            draw_pic_folder_tile(ui, k, &s_pic_folders[k], x, y, 0, dt, a * fade, art_a, cx, cy, cw, ch);
+        }
+    }
+    if (has_sel)
+        draw_pic_folder_tile(ui, ui->pic_folder_sel, &s_pic_folders[ui->pic_folder_sel],
+                             sel_x, sel_y, 1, dt, a, art_a, cx, cy, cw, ch);
+    gfx_clip_reset();
+
+    int grid_rows = (total + PGRID_COLS - 1) / PGRID_COLS;
+    if (grid_rows > PGRID_VIS_ROWS)
+        ui_draw_scrollbar(SCREEN_W - 10.0f, PGRID_Y, ch - 8.0f,
+                          ui->pic_folder_scroll, (float)PGRID_VIS_ROWS, (float)grid_rows, a);
+
+    /* Footer hints: ✕ Open  ○ Back */
+    float x = LIB_MARGIN, y = 257.0f;
+    u32 foot_col = th->ink ? COLOR_ALPHA(th->ink->text, (int)(245 * a)) : RGBA(218, 224, 235, (int)(238 * a));
+    const char *open = L(S_F_OPEN), *back = L(S_BACK);
+    theme_button(th, x + 6.5f, y, 6.5f, ui->confirm_circle ? BTN_CIRCLE : BTN_CROSS, 0,
+                 with_alpha(LIGHT, 0.96f * a), with_alpha(DARK, a));
+    x += 17.0f;
+    text_draw(x, y + 4.5f, 0.54f, 0, foot_col, ALIGN_LEFT, open);
+    x += text_width(0.54f, 0, open) + 12.0f;
+    theme_button(th, x + 6.5f, y, 6.5f, ui->confirm_circle ? BTN_CROSS : BTN_CIRCLE, 0,
+                 with_alpha(LIGHT, 0.96f * a), with_alpha(DARK, a));
+    text_draw(x + 17.0f, y + 4.5f, 0.54f, 0, foot_col, ALIGN_LEFT, back);
+}
+
 static void draw_pictures(Ui *ui)
 {
     const Theme *th = theme_cur();
     float art_a = ui_art_alpha(ui);
     float a = ui->intro * smooth(ui->tab_anim);
     float slide = (1 - smooth(ui->tab_anim)) * 10;
-    int n = s_npics;
+
+    if (ui->pic_folder < 0 || ui->pic_folder >= s_npic_folders) {
+        draw_pic_folders(ui, a, slide, art_a);
+        return;
+    }
+
+    const PicFolder *folder = &s_pic_folders[ui->pic_folder];
+    int n = folder->count;
+    int abs_sel = n > 0 ? folder->first + ui->pic_sel : -1;
+
+    u32 main_fg = ink_over_art(th, th->ink ? th->ink->text : TEXT_MAIN, TEXT_MAIN, art_a);
+    u32 dim_fg = ink_over_art(th, th->ink ? th->ink->text_dim : TEXT_DIM, TEXT_DIM, art_a);
+    u32 cap_col = THEME_INK(th, text_dim, TEXT_DIM);
+
+    /* Folder with images on disk that were not stored because the 500-path cap was reached */
+    if (n <= 0) {
+        u32 hcol = th->ink ? COLOR_ALPHA(th->ink->text, (int)(245 * a)) : with_alpha(main_fg, a);
+        char cnt[32];
+        snprintf(cnt, sizeof(cnt), "%d", folder->total_count);
+        float cw = fmaxf(18.0f, text_width(0.45f, 1, cnt) + 12.0f);
+        char raw_hdr[96], hdr[96];
+        if (folder->dup_name)
+            snprintf(raw_hdr, sizeof(raw_hdr), "%s (%s)", folder->name,
+                     folder->storage == PIC_DEV_EF0 ? "ef0:" : "ms0:");
+        else
+            snprintf(raw_hdr, sizeof(raw_hdr), "%s", folder->name);
+        text_ellipsis_bold(hdr, sizeof(hdr), raw_hdr, 0.58f, 1, SCREEN_W - 2 * LIB_MARGIN - cw - 8.0f);
+        text_draw(LIB_MARGIN, 46.0f + slide, 0.58f, 1, with_alpha(main_fg, a), ALIGN_LEFT, hdr);
+        float hw = text_width(0.58f, 1, hdr);
+        u32 cbg = th->ink ? COLOR_ALPHA(th->ink->panel, (int)(240 * a)) : COLOR_ALPHA(th->card, (int)(235 * a));
+        gfx_round_rect(LIB_MARGIN + hw + 6.0f, 34.5f + slide, cw, 15.0f, 7.5f, cbg);
+        text_draw(LIB_MARGIN + hw + 6.0f + cw * 0.5f, 45.0f + slide, 0.45f, 1, hcol, ALIGN_CENTER, cnt);
+
+        const char *msg = folder->total_count > 0 ? L(S_PIC_NOT_LOADED) : L(S_NO_PICTURES);
+        text_draw(MARGIN, 120.0f + slide, 0.85f, 0, with_alpha(main_fg, a), ALIGN_LEFT, msg);
+        if (folder->total_count > 0) {
+            char sub[48];
+            snprintf(sub, sizeof(sub), L(S_PIC_COUNT_OF), 0, folder->total_count);
+            text_draw(MARGIN, 142.0f + slide, 0.60f, 0, with_alpha(dim_fg, a), ALIGN_LEFT, sub);
+        }
+
+        float x = LIB_MARGIN, y = 257.0f;
+        u32 foot_col = th->ink ? COLOR_ALPHA(th->ink->text, (int)(245 * a)) : RGBA(218, 224, 235, (int)(238 * a));
+        theme_button(th, x + 6.5f, y, 6.5f, ui->confirm_circle ? BTN_CROSS : BTN_CIRCLE, 0,
+                     with_alpha(LIGHT, 0.96f * a), with_alpha(DARK, a));
+        text_draw(x + 17.0f, y + 4.5f, 0.54f, 0, foot_col, ALIGN_LEFT, L(S_BACK));
+        return;
+    }
 
     /* --- förhandsvisning till höger --- */
     float px = PANEL_X, pw = SCREEN_W - LIB_MARGIN - PANEL_X, py = MLIST_Y + slide, ph = MROWS * MROW_H - 2;
@@ -5870,11 +6545,7 @@ static void draw_pictures(Ui *ui)
     float bx = px + 10, by = py + 10, bw = pw - 20, bh = ph - 44;
     gfx_round_rect(bx, by, bw, bh, 7, RGBA(18, 19, 24, (int)(200 * a)));
 
-    u32 main_fg = ink_over_art(th, th->ink ? th->ink->text : TEXT_MAIN, TEXT_MAIN, art_a);
-    u32 dim_fg = ink_over_art(th, th->ink ? th->ink->text_dim : TEXT_DIM, TEXT_DIM, art_a);
-    u32 cap_col = THEME_INK(th, text_dim, TEXT_DIM);
-
-    if (n > 0 && ui->pic_tex && ui->pic_tex_for == ui->pic_sel) {
+    if (n > 0 && ui->pic_tex && ui->pic_tex_for == abs_sel) {
         Texture *tx = ui->pic_tex;
         float pa = smooth(ui->pic_fade);
         float s = fminf(bw / tx->w, bh / tx->h);
@@ -5888,7 +6559,7 @@ static void draw_pictures(Ui *ui)
         snprintf(info, sizeof(info), "%d × %d  ·  %d / %d", rw, rh, ui->pic_sel + 1, n);
         text_draw(px + pw / 2, py + ph - 14, 0.48f, 0, with_alpha(cap_col, a), ALIGN_CENTER, info);
     } else if (n > 0) {
-        if (ui->pic_tex_for == ui->pic_sel && !ui->pic_tex) {
+        if (ui->pic_tex_for == abs_sel && !ui->pic_tex) {
             const char *msg = ui->pic_err[0] ? ui->pic_err : L(S_PIC_TOO_LARGE);
             char lines[4][96];
             int nl = text_wrap(msg, 0.48f, bw - 16.0f, lines, 4);
@@ -5898,41 +6569,42 @@ static void draw_pictures(Ui *ui)
                 text_draw(bx + bw / 2, y0 + li * lh, 0.48f, 0, with_alpha(dim_fg, a), ALIGN_CENTER, lines[li]);
         }
         char info[48];
-        if (ui->pic_tex_for == ui->pic_sel && ui->pic_src_w > 0 && ui->pic_src_h > 0)
+        if (ui->pic_tex_for == abs_sel && ui->pic_src_w > 0 && ui->pic_src_h > 0)
             snprintf(info, sizeof(info), "%d × %d  ·  %d / %d", ui->pic_src_w, ui->pic_src_h, ui->pic_sel + 1, n);
         else
             snprintf(info, sizeof(info), "%d / %d", ui->pic_sel + 1, n);
         text_draw(px + pw / 2, py + ph - 14, 0.48f, 0, with_alpha(cap_col, a), ALIGN_CENTER, info);
     }
 
-    if (!n && media_loading()) {
-        text_draw(MARGIN, 120, 0.9f, 0, with_alpha(main_fg, a), ALIGN_LEFT, L(S_LOADING_MEDIA));
-        return;
-    }
-    if (!n) {
-        text_draw(MARGIN, 120, 0.9f, 0, with_alpha(main_fg, a), ALIGN_LEFT, L(S_NO_PICTURES));
-        text_draw(MARGIN, 142, 0.62f, 0, with_alpha(dim_fg, a), ALIGN_LEFT, on_root(L(S_HINT_PICTURES)));
-        return;
-    }
-
-    /* --- bildlistan till vänster --- */
+    /* --- bildlistan till vänster: mappnamn + antal --- */
+    float lw = PANEL_X - 14.0f - LIB_MARGIN;
     {
         u32 hcol = th->ink ? COLOR_ALPHA(th->ink->text, (int)(245 * a)) : with_alpha(main_fg, a);
-        text_draw(LIB_MARGIN, 46.0f + slide, 0.58f, 1, with_alpha(main_fg, a), ALIGN_LEFT, L(S_TAB_PICTURES));
-        char cnt[16];
-        snprintf(cnt, sizeof(cnt), "%d", n);
-        float hw = text_width(0.58f, 1, L(S_TAB_PICTURES));
+        char cnt[32];
+        if (n < folder->total_count)
+            snprintf(cnt, sizeof(cnt), L(S_PIC_COUNT_OF), n, folder->total_count);
+        else
+            snprintf(cnt, sizeof(cnt), "%d", folder->total_count);
         float cw = fmaxf(18.0f, text_width(0.45f, 1, cnt) + 12.0f);
+        char raw_hdr[96], hdr[96];
+        if (folder->dup_name)
+            snprintf(raw_hdr, sizeof(raw_hdr), "%s (%s)", folder->name,
+                     folder->storage == PIC_DEV_EF0 ? "ef0:" : "ms0:");
+        else
+            snprintf(raw_hdr, sizeof(raw_hdr), "%s", folder->name);
+        text_ellipsis_bold(hdr, sizeof(hdr), raw_hdr, 0.58f, 1, lw - cw - 8.0f);
+        text_draw(LIB_MARGIN, 46.0f + slide, 0.58f, 1, with_alpha(main_fg, a), ALIGN_LEFT, hdr);
+        float hw = text_width(0.58f, 1, hdr);
         u32 cbg = th->ink ? COLOR_ALPHA(th->ink->panel, (int)(240 * a)) : COLOR_ALPHA(th->card, (int)(235 * a));
         gfx_round_rect(LIB_MARGIN + hw + 6.0f, 34.5f + slide, cw, 15.0f, 7.5f, cbg);
         text_draw(LIB_MARGIN + hw + 6.0f + cw * 0.5f, 45.0f + slide, 0.45f, 1, hcol, ALIGN_CENTER, cnt);
     }
-    float lw = PANEL_X - 14.0f - LIB_MARGIN;
     gfx_clip(0, MLIST_Y - 2, PANEL_X - 8, MROWS * MROW_H + 2);
     int first = (int)floorf(ui->pic_scroll), last = first + MROWS;
     for (int i = first; i <= last && i < n; i++) {
         if (i < 0)
             continue;
+        const PicItem *it = &s_pics[folder->first + i];
         float y = MLIST_Y + (i - ui->pic_scroll) * MROW_H + slide;
         int selected = i == ui->pic_sel;
         if (selected)
@@ -5942,7 +6614,7 @@ static void draw_pictures(Ui *ui)
                            : with_alpha(dim_fg, a);
 
         /* liten bildikon till vänster */
-        int is_wall = g_wallpaper[0] && !strcmp(g_wallpaper, s_pics[i].path);
+        int is_wall = g_wallpaper[0] && !strcmp(g_wallpaper, it->path);
         u32 ic = is_wall ? (th->ink ? with_alpha(th->ink->sym[THEME_SYM_CROSS], a) : with_alpha(th->accent, a)) : dim;
         gfx_round_rect(LIB_MARGIN + 2, y + 6.5f, 13, 10, 2, ic);
         u32 dot_col = selected ? with_alpha(THEME_INK(th, panel_hi, LIGHT), a)
@@ -5950,8 +6622,8 @@ static void draw_pictures(Ui *ui)
         gfx_circle(LIB_MARGIN + 6, y + 10.0f, 1.3f, dot_col);
 
         char title[100], sub[72];
-        text_ellipsis(title, sizeof(title), s_pics[i].title, 0.58f, lw - 28);
-        text_ellipsis(sub, sizeof(sub), s_pics[i].sub, 0.44f, lw - 28);
+        text_ellipsis(title, sizeof(title), it->title, 0.58f, lw - 28);
+        text_ellipsis(sub, sizeof(sub), it->sub, 0.44f, lw - 28);
         text_draw(LIB_MARGIN + 20, y + 10.5f, 0.58f, 0, main, ALIGN_LEFT, title);
         text_draw(LIB_MARGIN + 20, y + 20.5f, 0.44f, 0, dim, ALIGN_LEFT, sub);
     }
@@ -5989,6 +6661,7 @@ static void draw_pictures(Ui *ui)
 static void draw_pic_fullscreen(Ui *ui)
 {
     const Theme *th = theme_cur();
+    int fcount = (ui->pic_folder >= 0 && ui->pic_folder < s_npic_folders) ? s_pic_folders[ui->pic_folder].count : 0;
     gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(8, 8, 12, 248));
     if (ui->pic_tex) {
         Texture *tx = ui->pic_tex;
@@ -5999,11 +6672,12 @@ static void draw_pic_fullscreen(Ui *ui)
     float ha = g_reduce_motion ? (ui->fs_hud > 0.0f ? 1.0f : 0.0f) : clampf(ui->fs_hud / 0.4f, 0.0f, 1.0f);
     if (ha <= 0.01f)
         return;
-    /* liten knapprad längst ner: ○ Tillbaka  □ Som bakgrundsbild  ◀ ▶ */
+    /* liten knapprad längst ner: ○ Tillbaka  □ Som bakgrundsbild  L R  n / total */
     const char *back = L(S_BACK), *wall = L(S_SET_WALLPAPER);
     char cnt[32];
-    snprintf(cnt, sizeof(cnt), "%d / %d", ui->pic_sel + 1, s_npics);
-    float w = 17 + text_width(0.52f, 0, back) + 14 + 17 + text_width(0.52f, 0, wall) + 14 + text_width(0.52f, 0, cnt);
+    snprintf(cnt, sizeof(cnt), "%d / %d", ui->pic_sel + 1, fcount > 0 ? fcount : 1);
+    float lr_w = key_cap_width("L") + 2.0f + key_cap_width("R") + 6.0f;
+    float w = 17 + text_width(0.52f, 0, back) + 14 + 17 + text_width(0.52f, 0, wall) + 14 + lr_w + text_width(0.52f, 0, cnt);
     float x = MARGIN, y = 248;
     gfx_round_rect(x - 8, y - 10, w + 16, 20, 10, RGBA(0, 0, 0, (int)(165 * ha)));
     u32 fg = with_alpha(THEME_INK(th, text_inverse, TEXT_MAIN), ha);
@@ -6017,6 +6691,8 @@ static void draw_pic_fullscreen(Ui *ui)
     x += 16;
     text_draw(x, y + 4, 0.52f, 0, fg, ALIGN_LEFT, wall);
     x += text_width(0.52f, 0, wall) + 14;
+    x += key_cap(x, y, "L", ha) + 2.0f;
+    x += key_cap(x, y, "R", ha) + 6.0f;
     text_draw(x, y + 4, 0.52f, 0, dim, ALIGN_LEFT, cnt);
 }
 
@@ -6847,6 +7523,75 @@ static void draw_rounded_tex(const Texture *tex, float x, float y, float w, floa
                     x, y + middle_y, w, middle_h, tint);
 }
 
+static void fmt_size_bytes(char *out, int size, u64 b)
+{
+    if (b >= 1024ULL * 1024 * 1024)
+        snprintf(out, size, "%.1f GB", (float)(b / (1024.0f * 1024.0f)) / 1024.0f);
+    else if (b >= 1024ULL * 1024)
+        snprintf(out, size, "%.1f MB", (float)b / (1024.0f * 1024.0f));
+    else if (b >= 1024ULL)
+        snprintf(out, size, "%u KB", (unsigned)(b / 1024ULL));
+    else
+        snprintf(out, size, "%u B", (unsigned)b);
+}
+
+static void draw_delete_confirm(const Ui *ui)
+{
+    const Theme *th = theme_cur();
+    float a = smooth(ui->del_anim);
+    if (a <= 0.01f)
+        return;
+
+    gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(0, 0, 0, (int)(145 * a)));
+    float w = 340.0f, h = 152.0f;
+    float x = (SCREEN_W - w) * 0.5f;
+    float y = (SCREEN_H - h) * 0.5f + (1.0f - a) * 6.0f;
+    gfx_glow(x, y, w, h, 12.0f, RGBA(0, 0, 0, (int)(170 * a)));
+    if (th->ink) {
+        gfx_round_rect(x, y, w, h, 10.0f, COLOR_ALPHA(th->ink->border, (int)(255 * a)));
+        gfx_round_rect(x + 1.0f, y + 1.0f, w - 2.0f, h - 2.0f, 9.2f, COLOR_ALPHA(th->ink->panel, (int)(255 * a)));
+    } else {
+        gfx_round_rect(x, y, w, h, 10.0f, RGBA(32, 35, 44, (int)(245 * a)));
+    }
+
+    u32 danger_col = THEME_INK(th, err, POPUP_DANGER);
+    u32 main_col = THEME_INK(th, text, TEXT_MAIN);
+    u32 dim_col = THEME_INK(th, text_dim, TEXT_DIM);
+
+    text_draw(x + 16.0f, y + 26.0f, 0.68f, 1, with_alpha(danger_col, a), ALIGN_LEFT, L(S_DEL_GAME_CONFIRM));
+
+    char buf[160];
+    text_ellipsis_bold(buf, sizeof(buf), ui->del_entry.title, 0.58f, 1, w - 32.0f);
+    text_draw(x + 16.0f, y + 48.0f, 0.58f, 1, with_alpha(main_col, a), ALIGN_LEFT, buf);
+
+    const char *slash = strrchr(ui->del_entry.path, '/');
+    const char *fname = (slash && slash[1]) ? slash + 1 : ui->del_entry.path;
+    text_ellipsis(buf, sizeof(buf), fname, 0.48f, w - 32.0f);
+    text_draw(x + 16.0f, y + 66.0f, 0.48f, 0, with_alpha(dim_col, a), ALIGN_LEFT, buf);
+
+    int is_ef0 = !strncasecmp(ui->del_entry.path, "ef0:", 4);
+    char sz[32], meta_line[128];
+    fmt_size_bytes(sz, sizeof(sz), ui->del_size);
+    snprintf(meta_line, sizeof(meta_line), "%s  ·  %s  ·  %s",
+             is_ef0 ? "ef0:" : "ms0:", L(is_ef0 ? S_F_INTERNAL : S_F_MS), sz);
+    text_ellipsis(buf, sizeof(buf), meta_line, 0.48f, w - 32.0f);
+    text_draw(x + 16.0f, y + 84.0f, 0.48f, 0, with_alpha(dim_col, a), ALIGN_LEFT, buf);
+
+    const char *btns[2] = { L(S_F_DELETE), L(S_F_CANCEL) };
+    float bw = 144.0f, bh = 28.0f, by = y + h - 42.0f;
+    for (int i = 0; i < 2; i++) {
+        float bx = x + 16.0f + i * (bw + 20.0f);
+        int sel = (ui->del_sel == i);
+        int kind = (i == 0) ? THEME_ACT_DANGER : THEME_ACT_NEUTRAL;
+        u32 idle_bg = th->ink ? th->ink->panel_alt : RGBA(48, 52, 64, 220);
+        u32 idle_ink = (i == 0) ? THEME_INK(th, err, POPUP_DANGER) : main_col;
+        u32 sel_ink = (i == 0) ? THEME_INK(th, err, RGBA(195, 48, 38, 255)) : THEME_INK(th, sel_ink, DARK);
+        theme_action_box(th, bx, by, bw, bh, 7.0f, kind, sel, LIGHT, idle_bg, a);
+        u32 col = theme_action_ink(th, kind, sel, sel_ink, idle_ink);
+        text_draw(bx + bw * 0.5f, by + 18.5f, 0.58f, sel, with_alpha(col, a), ALIGN_CENTER, btns[i]);
+    }
+}
+
 static void draw_launch_confirm(Ui *ui)
 {
     const Theme *th = theme_cur();
@@ -7041,7 +7786,9 @@ void ui_draw(Ui *ui)
         popup_dim(1.0f);
         popup_ask((const char (*)[96])lines, n, 15.0f, NULL, labels, colors, 2,
                   ui->umd_video_confirm_sel, 1.0f);
-    } else if (ui->launch_confirm)
+    } else if (ui->del_open)
+        draw_delete_confirm(ui);
+    else if (ui->launch_confirm)
         draw_launch_confirm(ui);
     else if (ui->launch_from_popup && ui->launch >= 0)
         draw_launch_transition(ui);
