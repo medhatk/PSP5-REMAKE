@@ -24,7 +24,6 @@
 #include "launch.h"
 #include "arkcfg.h"
 
-#define USBSTOR_EF_DRIVERNAME "USBStorEFlash_Driver"
 /* finns när launcherläget är pausat för att psp5 gick till XMB */
 static const char *paused_mark(void)
 {
@@ -635,9 +634,28 @@ static int s_usb_last;    /* senaste sceUsbGetState() – loggas när det ändra
 static u32 s_cable_since; /* µs när kabeln syntes utan att datorn anslöt, 0 = inte nu */
 static int s_usb_retried;
 
-/* Som arkMenu i ARK-4 och ARK-5: inga anrop till USB-laddningen (ARK:s egen laddtimer slår på
- * den igen inom sekunder), ingen usb.prx (redan laddad av systemet) och ingen
- * sceUsbstorBootSetCapacity – de lades till i 2.0.1 och fick USB-läget att hänga (issue #29). */
+static u32 usb_pid(void)
+{
+    /* PSP-1000 uses 0x1c8 in IdStorage key 0x41; PSP-2000/3000/Go/Street use 0x2d2 (matching XMB / LME). */
+    return s_model > 0 ? 0x2d2 : 0x1c8;
+}
+
+static void usb_disable_charge(void)
+{
+    /* ARK-5's usb_charge hooks sceUSB_Driver's scePowerBatteryDisableUsbCharging import to a no-op;
+     * on PSP Go's shared multi-use port, release USB charging directly before activating USB data. */
+    if (s_model != 4)
+        return;
+    u32 fn = sctrlHENFindFunction("scePower_Service", "scePower_driver", 0x90285886);
+    if (!fn)
+        fn = sctrlHENFindFunction("scePower_Service", "scePower_driver", 0x7EAA4247);
+    if (fn)
+        ULOG(kcall((void *)fn, 0, 0));
+}
+
+/* Som arkMenu i ARK-4 och ARK-5: ingen usb.prx (redan laddad av systemet) och ingen
+ * sceUsbstorBootSetCapacity – på PSP Go misslyckas usbstorboot.prx med 0x8002013C och
+ * USBStorEFlash_Driver finns inte (0x80243005); ef0: exponeras via USBStor_Driver. */
 int sys_usb_start(void)
 {
     static const char *mods[] = {
@@ -647,14 +665,17 @@ int sys_usb_start(void)
     static int loaded;
     if (s_usb_on || !s_has_ark)
         return s_usb_on;
+    u32 pid = usb_pid();
     s_usb_last = -1;
     s_cable_since = 0;
     s_usb_retried = 0;
-    usb_log("--- psp5 USB: model=%d ark=%d apitype=%X st=%03X usbnet=%d", s_model, s_ark, kuKernelInitApitype(),
-            sceUsbGetState(), sys_usbnet_version());
+    usb_log("--- psp5 USB: model=%d ark=%d apitype=%X st=%03X usbnet=%d pid=%03X", s_model, s_ark,
+            kuKernelInitApitype(), sceUsbGetState(), sys_usbnet_version(), pid);
     if (!loaded) {
         for (unsigned i = 0; i < sizeof(mods) / sizeof(mods[0]); i++) {
             if (s_model != 4 && strstr(mods[i], "usbstoreflash"))
+                continue;
+            if (s_model == 4 && strstr(mods[i], "usbstorboot"))
                 continue;
             SceUID mid = kuKernelLoadModule(mods[i], 0, NULL);
             int r = mid >= 0 ? sceKernelStartModule(mid, 0, NULL, NULL, NULL) : mid;
@@ -669,13 +690,12 @@ int sys_usb_start(void)
     if (s_model == 4)
         ULOG(sceIoSync("ef0:", 0));
     if (sceUsbGetState() & PSP_USB_ACTIVATED) /* t.ex. usbnet eller ett tidigare USB-läge */
-        ULOG(sceUsbDeactivate(0x1c8));
+        ULOG(sceUsbDeactivate(0));
+    usb_disable_charge();
     ULOG(sceUsbStart(PSP_USBBUS_DRIVERNAME, 0, 0));
     ULOG(sceUsbStart(PSP_USBSTOR_DRIVERNAME, 0, 0));
-    if (s_model == 4)
-        ULOG(sceUsbStart(USBSTOR_EF_DRIVERNAME, 0, 0));
     /* som arkMenu: resultatet ignoreras – ett fel här stängde USB-läget direkt (issue #10) */
-    ULOG(sceUsbActivate(0x1c8));
+    ULOG(sceUsbActivate(pid));
     s_usb_on = 1;
     return s_usb_on;
 }
@@ -684,9 +704,7 @@ void sys_usb_stop(void)
 {
     if (!s_usb_on)
         return;
-    ULOG(sceUsbDeactivate(0x1c8));
-    if (s_model == 4)
-        ULOG(sceUsbStop(USBSTOR_EF_DRIVERNAME, 0, 0));
+    ULOG(sceUsbDeactivate(usb_pid()));
     ULOG(sceUsbStop(PSP_USBSTOR_DRIVERNAME, 0, 0));
     s_usb_on = 0;
     /* Om usbnet.prx är laddad ska USB-bussen inte stängas ner, utan lämnas tillbaka till usbnet */
@@ -707,16 +725,18 @@ int sys_usb_state(void)
         usb_log("t=%u ms st=%03X", now / 1000, st);
         s_usb_last = st;
     }
-    /* Kabeln syns men datorn ansluter aldrig: aktivera om en gång – samma sak som att ansluta i
-     * XMB och gå tillbaka, som fick USB att fungera i issue #20 */
-    if ((st & PSP_USB_CABLE_CONNECTED) && !(st & PSP_USB_CONNECTION_ESTABLISHED)) {
+    /* Kabeln syns men datorn ansluter aldrig (eller PSP Go fastnar i st=211): släpp laddningen och
+     * aktivera om en gång – samma sak som att ansluta i XMB och gå tillbaka (issue #20). */
+    if ((s_model == 4 || (st & PSP_USB_CABLE_CONNECTED)) && !(st & PSP_USB_CONNECTION_ESTABLISHED)) {
         if (!s_cable_since)
             s_cable_since = now ? now : 1;
         else if (!s_usb_retried && now - s_cable_since > 5000000u) {
+            u32 pid = usb_pid();
             s_usb_retried = 1;
-            ULOG(sceUsbDeactivate(0x1c8));
+            ULOG(sceUsbDeactivate(pid));
+            usb_disable_charge();
             sceKernelDelayThread(50000);
-            ULOG(sceUsbActivate(0x1c8));
+            ULOG(sceUsbActivate(pid));
         }
     } else {
         s_cable_since = 0;
