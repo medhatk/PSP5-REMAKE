@@ -694,6 +694,8 @@ static int row_has_library_card(int tab, int count)
     return (tab == TAB_GAMES || tab == TAB_APPS) && g_tab_library && count > 0;
 }
 
+static void pic_clear_tex(Ui *ui);
+
 static void switch_tab(Ui *ui, int tab)
 {
     if (tab == ui->tab || tab < 0 || tab >= TAB_COUNT)
@@ -713,13 +715,7 @@ static void switch_tab(Ui *ui, int tab)
             ui->sel[TAB_MEDIA] = nm - 1;
     }
     if (ui->tab == TAB_PICTURES && tab != TAB_PICTURES) {
-        if (ui->pic_tex) {
-            tex_free(ui->pic_tex);
-            ui->pic_tex = NULL;
-        }
-        ui->pic_tex_for = -1;
-        ui->pic_src_w = ui->pic_src_h = 0;
-        ui->pic_err[0] = 0;
+        pic_clear_tex(ui);
         ui->pic_folder = -1;
         ui->pic_folder_path[0] = 0;
     }
@@ -1389,9 +1385,7 @@ void ui_free(Ui *ui)
     tex_free(ui->cover);
     ui->cover = NULL;
     loader_cover_clear();
-    tex_free(ui->pic_tex);
-    ui->pic_tex = NULL;
-    ui->pic_tex_for = -1;
+    pic_clear_tex(ui);
     ui->pic_viewing = 0;
     ui->pic_folder = -1;
     ui->pic_folder_path[0] = 0;
@@ -2490,8 +2484,17 @@ static void scan_pics(void)
 int ui_pic_count(void) { return s_npics; }
 const char *ui_pic_path(int i) { return i >= 0 && i < s_npics ? s_pics[i].path : ""; }
 
+static Texture *pic_active_tex(const Ui *ui)
+{
+    return ui->pic_gif ? gif_player_texture(ui->pic_gif) : ui->pic_tex;
+}
+
 static void pic_clear_tex(Ui *ui)
 {
+    if (ui->pic_gif) {
+        gif_player_close(ui->pic_gif);
+        ui->pic_gif = NULL;
+    }
     if (ui->pic_tex) {
         tex_free(ui->pic_tex);
         ui->pic_tex = NULL;
@@ -2499,6 +2502,8 @@ static void pic_clear_tex(Ui *ui)
     ui->pic_tex_for = -1;
     ui->pic_src_w = ui->pic_src_h = 0;
     ui->pic_err[0] = 0;
+    ui->pic_notice[0] = 0;
+    ui->pic_drawn = 0;
 }
 
 static void set_pic_wallpaper(Ui *ui, const char *path)
@@ -2600,6 +2605,8 @@ static void update_pictures(Ui *ui, const UiInput *in, float dt)
     }
 
     /* --- Inside open folder (pic_folder >= 0) --- */
+    int was_drawn = ui->pic_drawn;
+    ui->pic_drawn = 0;
     const PicFolder *folder = &s_pic_folders[ui->pic_folder];
     int n = folder->count;
     if (n <= 0) {
@@ -2671,7 +2678,7 @@ static void update_pictures(Ui *ui, const UiInput *in, float dt)
         if (ui->intro >= 1) {
             int abs_idx = folder->first + ui->pic_sel;
             if (in->pressed & confirm) {
-                if (ui->pic_tex_for == abs_idx && !ui->pic_tex) {
+                if (ui->pic_tex_for == abs_idx && !pic_active_tex(ui)) {
                     ui_toast(ui, ui->pic_err[0] ? ui->pic_err : L(S_PIC_TOO_LARGE));
                     sound_play(SND_ERROR);
                 } else {
@@ -2681,7 +2688,7 @@ static void update_pictures(Ui *ui, const UiInput *in, float dt)
                     sound_play(SND_OPEN);
                 }
             } else if (in->pressed & PSP_CTRL_SQUARE) {
-                if (ui->pic_tex_for == abs_idx && !ui->pic_tex) {
+                if (ui->pic_tex_for == abs_idx && !pic_active_tex(ui)) {
                     ui_toast(ui, ui->pic_err[0] ? ui->pic_err : L(S_PIC_TOO_LARGE));
                     sound_play(SND_ERROR);
                 } else {
@@ -2702,23 +2709,37 @@ static void update_pictures(Ui *ui, const UiInput *in, float dt)
     ui->pic_scroll = approach(ui->pic_scroll, ui->pic_target, 14.0f, dt);
 
     int abs_idx = folder->first + ui->pic_sel;
+    if (ui->pic_gif && ui->pic_tex_for != abs_idx) {
+        gif_player_close(ui->pic_gif);
+        ui->pic_gif = NULL;
+    }
     ui->pic_still += dt;
     if (ui->pic_tex_for != abs_idx && (ui->pic_still >= 0.14f || ui->pic_viewing)) {
         ImageLoadInfo info;
-        tex_free(ui->pic_tex);
-        ui->pic_tex = img_load_texture_file(s_pics[abs_idx].path, SCREEN_W, SCREEN_H, GU_PSM_8888, &info);
+        char fallback_msg[96] = "";
+        pic_clear_tex(ui);
+        ui->pic_gif = gif_player_open(s_pics[abs_idx].path, &info, fallback_msg, (int)sizeof(fallback_msg));
+        if (!ui->pic_gif) {
+            ui->pic_tex = img_load_texture_file(s_pics[abs_idx].path, SCREEN_W, SCREEN_H, GU_PSM_8888, &info);
+            if (ui->pic_tex && fallback_msg[0]) {
+                snprintf(ui->pic_notice, sizeof(ui->pic_notice), "%s", fallback_msg);
+                ui_toast(ui, ui->pic_notice);
+            }
+        }
         ui->pic_tex_for = abs_idx;
         ui->pic_src_w = info.src_w;
         ui->pic_src_h = info.src_h;
         snprintf(ui->pic_err, sizeof(ui->pic_err), "%s", info.reason);
         ui->pic_fade = 0;
-        if (!ui->pic_tex && ui->pic_viewing) {
+        if (!pic_active_tex(ui) && ui->pic_viewing) {
             ui->pic_viewing = 0;
             ui_toast(ui, ui->pic_err[0] ? ui->pic_err : L(S_PIC_TOO_LARGE));
             sound_play(SND_ERROR);
         }
     }
-    if (ui->pic_tex)
+    if (ui->pic_gif && was_drawn)
+        gif_player_update(ui->pic_gif, dt);
+    if (pic_active_tex(ui))
         ui->pic_fade = clampf(ui->pic_fade + dt * 5.0f, 0, 1);
 }
 
@@ -6545,21 +6566,29 @@ static void draw_pictures(Ui *ui)
     float bx = px + 10, by = py + 10, bw = pw - 20, bh = ph - 44;
     gfx_round_rect(bx, by, bw, bh, 7, RGBA(18, 19, 24, (int)(200 * a)));
 
-    if (n > 0 && ui->pic_tex && ui->pic_tex_for == abs_sel) {
-        Texture *tx = ui->pic_tex;
+    if (!ui->cc_open && !ui->qs_open && !ui->cat_open)
+        ui->pic_drawn = 1;
+
+    Texture *active_tx = pic_active_tex(ui);
+    if (n > 0 && active_tx && ui->pic_tex_for == abs_sel) {
+        Texture *tx = active_tx;
         float pa = smooth(ui->pic_fade);
         float s = fminf(bw / tx->w, bh / tx->h);
         float iw = tx->w * s, ih = tx->h * s;
         float ix = bx + (bw - iw) / 2, iy = by + (bh - ih) / 2;
         gfx_glow(ix, iy + 2, iw, ih, 6, RGBA(0, 0, 0, (int)(120 * a * pa)));
         gfx_tex(tx, ix, iy, iw, ih, RGBA(255, 255, 255, (int)(255 * a * pa)));
-        char info[96];
+        char info[128], cap[128];
         int rw = ui->pic_src_w > 0 ? ui->pic_src_w : tx->w;
         int rh = ui->pic_src_h > 0 ? ui->pic_src_h : tx->h;
-        snprintf(info, sizeof(info), "%d × %d  ·  %d / %d", rw, rh, ui->pic_sel + 1, n);
-        text_draw(px + pw / 2, py + ph - 14, 0.48f, 0, with_alpha(cap_col, a), ALIGN_CENTER, info);
+        if (ui->pic_notice[0])
+            snprintf(info, sizeof(info), "%s", ui->pic_notice);
+        else
+            snprintf(info, sizeof(info), "%d × %d  ·  %d / %d", rw, rh, ui->pic_sel + 1, n);
+        text_ellipsis(cap, sizeof(cap), info, 0.48f, pw - 16.0f);
+        text_draw(px + pw / 2, py + ph - 14, 0.48f, 0, with_alpha(cap_col, a), ALIGN_CENTER, cap);
     } else if (n > 0) {
-        if (ui->pic_tex_for == abs_sel && !ui->pic_tex) {
+        if (ui->pic_tex_for == abs_sel && !active_tx) {
             const char *msg = ui->pic_err[0] ? ui->pic_err : L(S_PIC_TOO_LARGE);
             char lines[4][96];
             int nl = text_wrap(msg, 0.48f, bw - 16.0f, lines, 4);
@@ -6663,8 +6692,8 @@ static void draw_pic_fullscreen(Ui *ui)
     const Theme *th = theme_cur();
     int fcount = (ui->pic_folder >= 0 && ui->pic_folder < s_npic_folders) ? s_pic_folders[ui->pic_folder].count : 0;
     gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(8, 8, 12, 248));
-    if (ui->pic_tex) {
-        Texture *tx = ui->pic_tex;
+    Texture *tx = pic_active_tex(ui);
+    if (tx) {
         float s = fminf((float)SCREEN_W / tx->w, (float)SCREEN_H / tx->h);
         float w = tx->w * s, h = tx->h * s;
         gfx_tex(tx, (SCREEN_W - w) / 2, (SCREEN_H - h) / 2, w, h, RGBA(255, 255, 255, 255));

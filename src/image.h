@@ -91,4 +91,45 @@ int ntx_save(const char *path, const Texture *t);
 /* Sparar en 8888-bildbuffert (t.ex. skärmens VRAM, med radsteget `stride`) som PNG. */
 int img_save_png(const char *path, const u32 *px, int w, int h, int stride);
 
+/* ====================================================================== */
+/* Streaming per-frame animated GIF viewer (no pre-decoded frame cache)   */
+/* ====================================================================== */
+
+#define GIF_ANIM_MAX_W          480
+#define GIF_ANIM_MAX_H          272
+#define GIF_ANIM_MAX_FILE       (2u * 1024u * 1024u)
+#define GIF_ANIM_MAX_MEM        (4u * 1024u * 1024u)
+#define GIF_ANIM_MAX_FRAMES     600
+#define GIF_ANIM_MIN_DELAY_MS   67u
+#define GIF_ANIM_ZERO_DELAY_MS  100u
+
+typedef struct GifPlayer GifPlayer;
+
+/* Attempts to open an animated GIF (2+ frames) for streaming playback within caps
+ * (<= 480x272, <= 2 MB file, <= 4 MB working RAM, <= 600 frames).
+ * Decodes frame 0 synchronously so gif_player_texture() is immediately valid, then
+ * decodes subsequent frames on a background worker thread into a double-buffered
+ * texture without touching the Memory Stick again.
+ * Returns NULL for non-GIFs, single-frame GIFs, corrupt files, or cap rejections.
+ * On cap rejection, writes a short explanation into fallback_msg so callers can
+ * fall back to static first-frame img_load_texture_file() and inform the user. */
+GifPlayer *gif_player_open(const char *path, ImageLoadInfo *info,
+                           char *fallback_msg, int fallback_msg_size);
+/* Advances playback timing and swaps to the next decoded frame when due.
+ * Call only while the viewer is visible; stops decoding while not called. */
+void       gif_player_update(GifPlayer *p, float dt);
+/* Returns the currently displayed GU_PSM_8888 Texture (owned by GifPlayer). */
+Texture   *gif_player_texture(const GifPlayer *p);
+/* Cancels any in-flight decode immediately, joins the worker, and frees all memory. */
+void       gif_player_close(GifPlayer *p);
+
+#ifdef PSP5_TEST
+/* Diagnostic getters and self-test suite for animated GIF decoding and fallbacks. */
+int gif_player_frame_index(const GifPlayer *p);
+u32 gif_player_delay_ms(const GifPlayer *p);
+int gif_player_finished(const GifPlayer *p);
+int gif_player_has_prev_buf(const GifPlayer *p);
+int gif_self_test(const char *work_dir);
+#endif
+
 #endif

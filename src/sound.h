@@ -34,9 +34,17 @@ typedef enum {
 
 /* Starts the audio mixer thread and reserves a hardware audio channel. */
 void sound_init(void);
-/* Stops the mixer thread and releases the audio channel. */
+/* Loads optional custom WAV overrides from <data_dir>/sounds/ and creates README.txt once. */
+void sound_load_custom(const char *data_dir);
+/* Stops the mixer thread, releases the audio channel, and frees custom sound buffers. */
 void sound_term(void);
 void sound_play(SoundId id);
+/* Canonical base filename (without .wav) for each UI sound id. */
+const char *sound_name(SoundId id);
+/* Returns 1 if id is currently overridden by a custom WAV, 0 if built-in. */
+int sound_is_custom(SoundId id);
+/* Number of sound slots currently overridden by custom WAVs. */
+int sound_custom_count(void);
 /* Waits (up to timeout_ms) until no sounds are playing. */
 void sound_wait(int timeout_ms);
 /* Returns 1 when sound playback is ready. */
@@ -55,8 +63,10 @@ extern unsigned char g_sound_on;
 extern unsigned char g_sound_vol;
 
 #ifdef PSP5_TEST
-/* Test build: dump decoded sounds as WAV files for inspection */
+/* Test build: dump active decoded sounds as WAV files for inspection */
 void sound_dump(const char *dir);
+/* Test build: exercise custom WAV loading, caps, fallback, README preservation, and sound_dump() */
+int sound_self_test(const char *work_dir);
 #endif
 
 #endif

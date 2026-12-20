@@ -85,6 +85,8 @@ typedef enum {
     S_PIC_NOT_LOADED, S_PIC_COUNT_OF,
     /* PSP Go slider standby */
     S_SLIDER_STANDBY,
+    /* Custom UI sounds */
+    S_CUSTOM_SOUNDS, S_DESC_CUSTOM_SOUNDS, S_SND_CUSTOM, S_SND_BUILTIN,
     S_COUNT
 } StrId;
 

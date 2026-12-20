@@ -1204,7 +1204,9 @@ static int vertical(const UiInput *in, float dt)
 /* --- bildvisaren: ✕ på en JPEG/PNG/BMP visar den i helskärm --- */
 
 static Texture *s_view;
+static GifPlayer *s_view_gif;
 static ImageLoadInfo s_view_info;
+static char s_view_notice[96];
 static int s_viewing;
 
 /* --- textvisaren: ✕ på .txt/.ini/.cfg/.log/.md --- */
@@ -1380,17 +1382,40 @@ static void text_view_draw(float a)
     text_draw(x + 18, y + 4.5f, 0.56f, 0, fade(THEME_INK(t, text, TEXT_MAIN), a), ALIGN_LEFT, back);
 }
 
+static Texture *view_active_tex(void)
+{
+    return s_view_gif ? gif_player_texture(s_view_gif) : s_view;
+}
+
+static void view_free(void)
+{
+    if (s_view_gif) {
+        gif_player_close(s_view_gif);
+        s_view_gif = NULL;
+    }
+    tex_free(s_view);
+    s_view = NULL;
+    s_view_notice[0] = 0;
+}
+
 static int view_load(void)
 {
     char path[MAX_PATH];
-    tex_free(s_view);
-    s_view = NULL;
+    char fallback_msg[96] = "";
+    view_free();
     join(path, sizeof(path), s_path, s_items[s_sel].name);
-    s_view = img_load_texture_file(path, SCREEN_W, SCREEN_H, GU_PSM_8888, &s_view_info);
-    return s_view != NULL;
+    s_view_gif = gif_player_open(path, &s_view_info, fallback_msg, (int)sizeof(fallback_msg));
+    if (!s_view_gif) {
+        s_view = img_load_texture_file(path, SCREEN_W, SCREEN_H, GU_PSM_8888, &s_view_info);
+        if (s_view && fallback_msg[0]) {
+            snprintf(s_view_notice, sizeof(s_view_notice), "%s", fallback_msg);
+            toast(s_view_notice);
+        }
+    }
+    return view_active_tex() != NULL;
 }
 
-static void view_update(const UiInput *in)
+static void view_update(const UiInput *in, float dt)
 {
     int dir = (in->pressed & PSP_CTRL_RIGHT) ? 1 : (in->pressed & PSP_CTRL_LEFT) ? -1 : 0;
     for (int step = 1; dir && step < s_count; step++) {
@@ -1425,27 +1450,32 @@ static void view_update(const UiInput *in)
         sound_play(SND_TOAST);
     } else if (in->pressed & back_mask()) {
         s_viewing = 0;
-        tex_free(s_view);
-        s_view = NULL;
+        view_free();
         sound_play(SND_CLOSE);
+        return;
     }
+    if (s_view_gif)
+        gif_player_update(s_view_gif, dt);
 }
 
 static void view_draw(void)
 {
     const Theme *t = theme_cur();
     gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(8, 8, 12, 255));
-    if (s_view) {
-        float s = fminf((float)SCREEN_W / s_view->w, (float)SCREEN_H / s_view->h);
-        float w = s_view->w * s, h = s_view->h * s;
-        gfx_tex(s_view, (SCREEN_W - w) / 2, (SCREEN_H - h) / 2, w, h, RGBA(255, 255, 255, 255));
+    Texture *tx = view_active_tex();
+    if (tx) {
+        float s = fminf((float)SCREEN_W / tx->w, (float)SCREEN_H / tx->h);
+        float w = tx->w * s, h = tx->h * s;
+        gfx_tex(tx, (SCREEN_W - w) / 2, (SCREEN_H - h) / 2, w, h, RGBA(255, 255, 255, 255));
     }
     gfx_gradient_v(0, 0, SCREEN_W, 50, RGBA(0, 0, 0, 150), RGBA(0, 0, 0, 0));
     gfx_gradient_v(0, SCREEN_H - 60, SCREEN_W, 60, RGBA(0, 0, 0, 0), RGBA(0, 0, 0, 170));
     u32 fg = THEME_INK(t, text_inverse, TEXT_MAIN);
     u32 arrow = THEME_INK(t, text_inverse, LIGHT);
-    char label[112], name[96];
-    if (s_view_info.src_w > 0 && s_view_info.src_h > 0)
+    char label[192], name[96];
+    if (s_view_notice[0])
+        snprintf(label, sizeof(label), "%s  ·  %s", s_items[s_sel].shown, s_view_notice);
+    else if (s_view_info.src_w > 0 && s_view_info.src_h > 0)
         snprintf(label, sizeof(label), "%s  (%d × %d)", s_items[s_sel].shown, s_view_info.src_w, s_view_info.src_h);
     else
         snprintf(label, sizeof(label), "%s", s_items[s_sel].shown);
@@ -1601,7 +1631,7 @@ int files_update(const UiInput *in, float dt)
     }
 
     if (s_viewing) {
-        view_update(in);
+        view_update(in, dt);
         return 0;
     }
     if (s_text_viewing) {
@@ -2069,8 +2099,7 @@ void files_close(void)
     s_text_viewing = 0;
     free(s_text_lines);
     s_text_lines = NULL;
-    tex_free(s_view);
-    s_view = NULL;
+    view_free();
     stop_op();
     clear_clip();
     free(s_items);

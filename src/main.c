@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <math.h>
 #include "gfx.h"
+#include "image.h"
 #include "scan.h"
 #include "art.h"
 #include "loader.h"
@@ -176,6 +177,8 @@ static void app_start(EntryList *list, Ui *ui, int boot)
     gfx_init();
     font_init(lang_needs_cjk());
     sound_init();
+    if (!s_safe)
+        sound_load_custom(DATA_DIR);
     if (!s_safe)
         umd_start(); /* skivan hinner snurra upp under startskärmen */
     if (boot && g_boot_anim && !s_safe) {
@@ -771,7 +774,12 @@ int main(int argc, char *argv[])
         sound_play(SND_MSG_TOAST);
     }
 #ifdef PSP5_TEST
+    sceIoMkdir("ms0:/PSP5/shots", 0777);
+    sound_self_test("ms0:/PSP5/shots/sound_test");
+    if (!s_safe)
+        sound_load_custom(DATA_DIR);
     sound_dump("ms0:/PSP5/shots/sounds"); /* testbygge: ljuden som WAV */
+    gif_self_test("ms0:/PSP5/shots/gif_test");
 #endif
 
     s_sleeping = s_resumed = 0; /* viloläge under startskärmen räknas inte */

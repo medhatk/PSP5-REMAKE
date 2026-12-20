@@ -1,0 +1,8 @@
+#ifndef MOCK_PSPIMPOSE_DRIVER_H
+#define MOCK_PSPIMPOSE_DRIVER_H
+
+#define PSP_IMPOSE_MAIN_VOLUME          0x1
+#define PSP_IMPOSE_BACKLIGHT_BRIGHTNESS 0x2
+#define PSP_IMPOSE_MUTE                 0x8
+
+#endif

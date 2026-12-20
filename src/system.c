@@ -403,6 +403,7 @@ int sys_set_confirm_is_circle(int circle)
 #define NID_IMPOSE_GET_PARAM     0x531C9778
 #define NID_IMPOSE_GET_PARAM_660 0xDC3BECFF
 #define NID_IMPOSE_SET_PARAM     0x810FB7FB
+#define NID_IMPOSE_SET_PARAM_660 0x3C318569
 #define IMPOSE_MAIN_VOLUME       0x1
 #define IMPOSE_BRIGHTNESS        0x2
 
@@ -420,7 +421,10 @@ static void impose_find(void)
     if (!g)
         g = sctrlHENFindFunction("sceImpose_Driver", "sceImpose_driver", NID_IMPOSE_GET_PARAM_660);
     s_impose_get = (void *)g;
-    s_impose_set = (void *)sctrlHENFindFunction("sceImpose_Driver", "sceImpose_driver", NID_IMPOSE_SET_PARAM);
+    u32 s = sctrlHENFindFunction("sceImpose_Driver", "sceImpose_driver", NID_IMPOSE_SET_PARAM);
+    if (!s)
+        s = sctrlHENFindFunction("sceImpose_Driver", "sceImpose_driver", NID_IMPOSE_SET_PARAM_660);
+    s_impose_set = (void *)s;
 }
 
 #ifdef PSP5_TEST

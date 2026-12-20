@@ -103,9 +103,12 @@ typedef struct {
     int pic_target;
     float pic_still;
     Texture *pic_tex;
+    struct GifPlayer *pic_gif;
     int pic_tex_for;     /* canonical index in s_pics[], -1 = ingen */
     int pic_src_w, pic_src_h;
     char pic_err[128];
+    char pic_notice[96]; /* static-fallback notice when an animated GIF exceeds caps */
+    int pic_drawn;       /* 1 if Pictures view drew last frame (gates GIF worker) */
     float pic_fade;
     int pic_viewing;     /* 1 = helskärmsvisning i Bild-fliken */
     float fs_hud;        /* auto-hide HUD timer in fullscreen image/video preview */

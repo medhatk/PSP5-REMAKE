@@ -64,12 +64,13 @@ typedef struct {
 } Category;
 
 enum { CAT_SYSTEM, CAT_THEME, CAT_CUSTOMIZE, CAT_PERF, CAT_PLUGINS, CAT_POWER, CAT_ABOUT, CAT_COUNT };
-enum { SUB_NONE, SUB_DATETIME, SUB_STORAGE, SUB_TOP_TABS, SUB_MEDIA_TABS, SUB_SHORTCUTS, SUB_COUNT };
+enum { SUB_NONE, SUB_DATETIME, SUB_STORAGE, SUB_TOP_TABS, SUB_MEDIA_TABS, SUB_SHORTCUTS, SUB_CUSTOM_SOUNDS, SUB_COUNT };
 
 /* Allocated lazily on first settings_open() to keep the PRX .bss footprint compact for VBOOT.PBP */
 static Category *s_cats;
-static Category *s_sub; /* SUB_DATETIME, SUB_STORAGE, SUB_TOP_TABS, SUB_MEDIA_TABS, SUB_SHORTCUTS */
+static Category *s_sub; /* SUB_DATETIME, SUB_STORAGE, SUB_TOP_TABS, SUB_MEDIA_TABS, SUB_SHORTCUTS, SUB_CUSTOM_SOUNDS */
 static unsigned char s_plugin_on[MAX_PLUGINS];
+static char s_snd_labels[SND_COUNT][20];
 /* Radbrytningen mäter texten många gånger – gör den bara när texten byts, inte varje bildruta */
 static const char *s_wrapped; /* texten som s_desc håller, NULL = inget */
 static int s_wrapped_n;
@@ -553,6 +554,7 @@ static void build(int rebuild)
     c->items[c->count - 1].own = 1;
     choice(c, L(S_UI_SOUND_VOL), &g_sound_vol, OPT_SOUND_VOL, N(OPT_SOUND_VOL));
     c->items[c->count - 1].own = 1;
+    subpage(c, L(S_CUSTOM_SOUNDS), SUB_CUSTOM_SOUNDS, NULL);
     toggle(c, L(S_INGAME_HOME), &g_ingame_home);
     c->items[c->count - 1].own = 1;
 
@@ -669,6 +671,14 @@ static void build(int rebuild)
     c->items[c->count - 1].own = 1;
     choice(c, L(S_BTN_SELECT), &g_btn_select, OPT_BTN_SELECT, N(OPT_BTN_SELECT));
     c->items[c->count - 1].own = 1;
+
+    c = &s_sub[SUB_CUSTOM_SOUNDS - 1];
+    c->name = L(S_CUSTOM_SOUNDS);
+    c->desc = L(S_DESC_CUSTOM_SOUNDS);
+    for (int i = 0; i < SND_COUNT; i++) {
+        snprintf(s_snd_labels[i], sizeof(s_snd_labels[i]), "%s.wav", sound_name((SoundId)i));
+        info(c, s_snd_labels[i], L(sound_is_custom((SoundId)i) ? S_SND_CUSTOM : S_SND_BUILTIN));
+    }
 }
 
 void settings_open(void)
@@ -1250,6 +1260,8 @@ static void draw_item(const Item *it, int index, float y, int selected, const Th
         else if (it->action == SUB_MEDIA_TABS)
             snprintf(value, sizeof(value), "%d / 3",
                      (g_media_music ? 1 : 0) + (g_media_pictures ? 1 : 0) + (g_media_videos ? 1 : 0));
+        else if (it->action == SUB_CUSTOM_SOUNDS)
+            snprintf(value, sizeof(value), "%d / %d", sound_custom_count(), SND_COUNT);
         else if (it->info[0])
             snprintf(value, sizeof(value), "%s", it->info);
         break;

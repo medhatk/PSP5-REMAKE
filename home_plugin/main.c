@@ -44,11 +44,13 @@ extern int sceKernelInitKeyConfig(void);
 #define NID_IMPOSE_GET_LANG      0x24FD7BCFu
 #define NID_SCTRL_GET_INIT_PARAM 0xFCE44FB8u
 
-#define MAX_PAUSED_THREADS 128
-#define BRIGHT_MAX_STD     3
-#define VOL_MAX            30
-#define SFO_MAGIC          0x46535000u /* "\0PSF" */
-#define PBP_MAGIC          0x50425000u /* "\0PBP" */
+#define MAX_PAUSED_THREADS  128
+#define BRIGHT_MAX_STD      3
+#define VOL_MAX             30
+#define VOL_POLL_TICKS      3  /* poll hardware volume every 3 frames (~50 ms) */
+#define VOL_REMUTE_DEBOUNCE 20 /* ~333 ms after VOL+/VOL- release before re-muting */
+#define SFO_MAGIC           0x46535000u /* "\0PSF" */
+#define PBP_MAGIC           0x50425000u /* "\0PBP" */
 
 typedef int (*fn_get_popup_t)(void);
 typedef int (*fn_set_popup_t)(int value);
@@ -326,30 +328,30 @@ static int resolve_impose(void)
         fp = sctrlHENFindFunction("sceImpose_Driver", "sceImpose_driver", NID_IMPOSE_SET_POPUP_660);
     if (!fp)
         fp = sctrlHENFindFunction("sceImpose_Driver", "sceImpose", NID_IMPOSE_SET_POPUP);
-    s_set_popup = (fn_set_popup_t)fp;
+    s_set_popup = (fn_set_popup_t)(uintptr_t)fp;
 
     fp = sctrlHENFindFunction("sceImpose_Driver", "sceImpose_driver", NID_IMPOSE_GET_POPUP);
     if (!fp)
         fp = sctrlHENFindFunction("sceImpose_Driver", "sceImpose", NID_IMPOSE_GET_POPUP);
-    s_get_popup = (fn_get_popup_t)fp;
+    s_get_popup = (fn_get_popup_t)(uintptr_t)fp;
 
     fp = sctrlHENFindFunction("sceImpose_Driver", "sceImpose_driver", NID_IMPOSE_GET_PARAM);
     if (!fp)
         fp = sctrlHENFindFunction("sceImpose_Driver", "sceImpose_driver", NID_IMPOSE_GET_PARAM_660);
-    s_get_param = (fn_get_param_t)fp;
+    s_get_param = (fn_get_param_t)(uintptr_t)fp;
 
     fp = sctrlHENFindFunction("sceImpose_Driver", "sceImpose_driver", NID_IMPOSE_SET_PARAM);
     if (!fp)
         fp = sctrlHENFindFunction("sceImpose_Driver", "sceImpose_driver", NID_IMPOSE_SET_PARAM_660);
-    s_set_param = (fn_set_param_t)fp;
+    s_set_param = (fn_set_param_t)(uintptr_t)fp;
 
     fp = sctrlHENFindFunction("sceImpose_Driver", "sceImpose_driver", NID_IMPOSE_GET_LANG);
     if (!fp)
         fp = sctrlHENFindFunction("sceImpose_Driver", "sceImpose", NID_IMPOSE_GET_LANG);
-    s_get_lang = (fn_get_lang_t)fp;
+    s_get_lang = (fn_get_lang_t)(uintptr_t)fp;
 
     fp = sctrlHENFindFunction("SystemControl", "SystemCtrlForKernel", NID_SCTRL_GET_INIT_PARAM);
-    s_get_init_param = (fn_get_init_param_t)fp;
+    s_get_init_param = (fn_get_init_param_t)(uintptr_t)fp;
     return s_set_popup != NULL;
 }
 
@@ -603,8 +605,9 @@ static void run_home_menu(void)
     /* Freeze game threads cleanly */
     pause_user_threads();
 
-    /* Temporarily mute hardware audio to prevent audio DMA buzz while paused */
+    /* Record user's real mute state & volume, then pause-mute to avoid audio DMA buzz */
     int prev_mute = impose_get(PSP_IMPOSE_MUTE);
+    int init_vol = impose_get(PSP_IMPOSE_MAIN_VOLUME);
     int user_muted = (prev_mute > 0) ? 1 : 0;
     int did_pause_mute = 0;
     if (prev_mute == 0 && s_set_param) {
@@ -656,11 +659,13 @@ static void run_home_menu(void)
         s_menu.brightness_max = (br > BRIGHT_MAX_STD) ? br : BRIGHT_MAX_STD;
     }
 
-    int vol = impose_get(PSP_IMPOSE_MAIN_VOLUME);
-    if (vol >= 0 && vol <= VOL_MAX) {
+    int last_hw_vol = -1;
+    int vol_dirty = 0;
+    if (init_vol >= 0 && init_vol <= VOL_MAX) {
         s_menu.has_volume = 1;
-        s_menu.volume = vol;
+        s_menu.volume = init_vol;
         s_menu.vol_muted = user_muted;
+        last_hw_vol = init_vol;
     }
 
     read_clock_status(&s_menu);
@@ -691,6 +696,8 @@ static void run_home_menu(void)
     int lr_dir = 0;
     int lr_ticks = 0;
     int status_ticks = 0;
+    int vol_poll_ticks = 0;
+    int remute_ticks = 0;
     int dirty = 0;
     HomeMenuAction pending_act = HM_ACT_NONE;
 
@@ -765,15 +772,12 @@ static void run_home_menu(void)
                 if (nv < 0) nv = 0;
                 if (nv > VOL_MAX) nv = VOL_MAX;
                 if (nv != s_menu.volume || (user_muted && nv > 0)) {
-                    impose_set(PSP_IMPOSE_MAIN_VOLUME, nv);
-                    if ((did_pause_mute || user_muted) && impose_get(PSP_IMPOSE_MUTE) == 0)
-                        impose_set(PSP_IMPOSE_MUTE, 1);
+                    s_menu.volume = nv;
+                    vol_dirty = 1;
                     if (user_muted && nv > 0) {
                         user_muted = 0;
                         did_pause_mute = 1;
                     }
-                    int actual = impose_get(PSP_IMPOSE_MAIN_VOLUME);
-                    s_menu.volume = (actual >= 0 && actual <= VOL_MAX) ? actual : nv;
                     s_menu.vol_muted = user_muted;
                     dirty = 1;
                 }
@@ -791,13 +795,47 @@ static void run_home_menu(void)
             dirty = 1;
         }
 
-        /* Periodically refresh clock, battery, brightness, and volume (~0.5s) */
+        /* Fast hardware volume polling (every frame while VOL+/VOL- held, else every 3 frames) */
+        if (s_menu.has_volume && pending_act == HM_ACT_NONE) {
+            int vol_btn_held = (held & (PSP_CTRL_VOLUP | PSP_CTRL_VOLDOWN)) ? 1 : 0;
+            if (vol_btn_held) {
+                remute_ticks = VOL_REMUTE_DEBOUNCE;
+                if (user_muted && impose_get(PSP_IMPOSE_MUTE) == 0) {
+                    user_muted = 0;
+                    did_pause_mute = 1;
+                    s_menu.vol_muted = 0;
+                    dirty = 1;
+                }
+            }
+            if (vol_btn_held || ++vol_poll_ticks >= VOL_POLL_TICKS) {
+                vol_poll_ticks = 0;
+                int cur_vol = impose_get(PSP_IMPOSE_MAIN_VOLUME);
+                if (cur_vol >= 0 && cur_vol <= VOL_MAX && cur_vol != last_hw_vol) {
+                    last_hw_vol = cur_vol;
+                    s_menu.volume = cur_vol;
+                    vol_dirty = 0;
+                    if (user_muted && cur_vol > 0) {
+                        user_muted = 0;
+                        did_pause_mute = 1;
+                    }
+                    s_menu.vol_muted = user_muted;
+                    if (did_pause_mute && !vol_btn_held)
+                        remute_ticks = VOL_REMUTE_DEBOUNCE;
+                    dirty = 1;
+                }
+            }
+            if (!vol_btn_held && remute_ticks > 0) {
+                if (--remute_ticks == 0 && did_pause_mute && impose_get(PSP_IMPOSE_MUTE) == 0)
+                    impose_set(PSP_IMPOSE_MUTE, 1);
+            }
+        }
+
+        /* Periodically refresh clock, battery, and brightness (~0.5s) */
         if (++status_ticks >= 30) {
             status_ticks = 0;
             int old_h = s_menu.hour, old_m = s_menu.minute;
             int old_pct = s_menu.bat_pct, old_chg = s_menu.bat_charging;
             int old_br = s_menu.brightness;
-            int old_vol = s_menu.volume, old_muted = s_menu.vol_muted;
 
             read_clock_status(&s_menu);
             read_battery_status(&s_menu);
@@ -806,26 +844,10 @@ static void run_home_menu(void)
                 if (cur_br >= 0 && cur_br <= 100)
                     s_menu.brightness = cur_br;
             }
-            if (s_menu.has_volume) {
-                int cur_vol = impose_get(PSP_IMPOSE_MAIN_VOLUME);
-                if (cur_vol >= 0 && cur_vol <= VOL_MAX) {
-                    if (cur_vol != s_menu.volume) {
-                        s_menu.volume = cur_vol;
-                        if (user_muted && cur_vol > 0) {
-                            user_muted = 0;
-                            did_pause_mute = 1;
-                        }
-                        s_menu.vol_muted = user_muted;
-                        if (did_pause_mute && impose_get(PSP_IMPOSE_MUTE) == 0)
-                            impose_set(PSP_IMPOSE_MUTE, 1);
-                    }
-                }
-            }
 
             if (old_h != s_menu.hour || old_m != s_menu.minute ||
                 old_pct != s_menu.bat_pct || old_chg != s_menu.bat_charging ||
-                old_br != s_menu.brightness || old_vol != s_menu.volume ||
-                old_muted != s_menu.vol_muted) {
+                old_br != s_menu.brightness) {
                 dirty = 1;
             }
         }
@@ -843,6 +865,11 @@ static void run_home_menu(void)
     if (pending_act == HM_ACT_QUIT) {
         if (did_pause_mute)
             impose_set(PSP_IMPOSE_MUTE, user_muted);
+        if (vol_dirty && !user_muted && s_menu.has_volume && s_set_param) {
+            sceDisplayWaitVblankStart();
+            if (impose_get(PSP_IMPOSE_MUTE) == 0)
+                impose_set(PSP_IMPOSE_MAIN_VOLUME, s_menu.volume);
+        }
         set_home_popup(1);
         sceKernelDelayThread(50000);
         sctrlKernelExitVSH(NULL);
@@ -851,6 +878,11 @@ static void run_home_menu(void)
         wait_buttons_released(release_mask, 1200);
         if (did_pause_mute)
             impose_set(PSP_IMPOSE_MUTE, user_muted);
+        if (vol_dirty && !user_muted && s_menu.has_volume && s_set_param) {
+            sceDisplayWaitVblankStart();
+            if (impose_get(PSP_IMPOSE_MUTE) == 0)
+                impose_set(PSP_IMPOSE_MAIN_VOLUME, s_menu.volume);
+        }
         resume_user_threads();
     }
 }
