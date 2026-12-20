@@ -18,6 +18,7 @@
  *   screenoff=0      (skärmen släcks efter 0 = aldrig, 1/2/3/4 = 1/3/5/10 min utan knapptryck)
  *   autosleep=0      (viloläge efter 0 = aldrig, 1/2/3/4 = 5/10/15/30 min – inte medan musik spelar)
  *   autostandby=0    (Standby Screen efter 0 = aldrig, 1/2/3 = 1/3/5 min utan knapptryck)
+ *   slider_standby=1 (PSP Go: enter Standby Screen when the display slider is closed)
  *   control_center=1 (HOME öppnar psp5:s Control Center i stället för systemets/Custom Home)
  *   dst=1            (Date and Time, Daylight Saving: 0 = -1h, 1 = keep, 2 = +1h; datetime.h)
  *   datefmt=0        (0 = YYYY.MM.DD, 1 = MM.DD.YYYY, 2 = DD.MM.YYYY)
@@ -39,6 +40,7 @@ extern unsigned char g_shuffle;
 extern unsigned char g_screen_off;
 extern unsigned char g_auto_sleep;
 extern unsigned char g_auto_standby;
+extern unsigned char g_slider_standby;
 extern unsigned char g_boot_anim;
 extern unsigned char g_control_center;
 extern unsigned char g_hide_dupes;

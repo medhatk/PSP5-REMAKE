@@ -613,6 +613,10 @@ static void build(int rebuild)
     c->items[c->count - 1].own = 1;
     choice(c, L(S_AUTO_STANDBY), &g_auto_standby, OPT_AUTO_STANDBY, 4);
     c->items[c->count - 1].own = 1;
+    if (go) {
+        toggle(c, L(S_SLIDER_STANDBY), &g_slider_standby);
+        c->items[c->count - 1].own = 1;
+    }
     action(c, L(S_TO_XMB), SA_XMB, 0);
     action(c, L(S_SLEEP), SA_SUSPEND, 1);
     action(c, L(S_RESTART), SA_RESTART, 1);

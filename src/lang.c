@@ -943,6 +943,10 @@ static const char *const T[S_COUNT][NL] = {
                            "Изображения не загружены", "画像は読み込まれていません" },
     [S_PIC_COUNT_OF] = { "%d of %d", "%d av %d", "%d von %d", "%d sur %d", "%d de %d",
                          "%d di %d", "%d van %d", "%d de %d", "%d из %d", "%d / %d" },
+    [S_SLIDER_STANDBY] = { "Standby on slider close", "Standby när locket stängs", "Standby beim Schließen",
+                           "Veille à la fermeture", "Standby al cerrar", "Standby alla chiusura",
+                           "Stand-by bij sluiten", "Standby ao fechar", "Standby при закрытии",
+                           "閉じた時にスタンバイ" },
 };
 
 static const char *const NAMES[LANG_COUNT] = { "", "English", "Svenska", "Deutsch", "Français", "Español",

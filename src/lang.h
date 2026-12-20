@@ -83,6 +83,8 @@ typedef enum {
     S_DEL_GAME_CONFIRM, S_DEL_GAME_DONE, S_DEL_GAME_FAILED,
     /* Pictures folder cap */
     S_PIC_NOT_LOADED, S_PIC_COUNT_OF,
+    /* PSP Go slider standby */
+    S_SLIDER_STANDBY,
     S_COUNT
 } StrId;
 

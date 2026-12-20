@@ -595,7 +595,7 @@ static int standby_mode(EntryList *list, Ui *ui, u32 *old, SliderState *slider)
         }
 
         /* PSP Go slider opened: exit Standby completely, including out of Pocket Mode. */
-        if (slider_poll(slider, dt) < 0) {
+        if (slider_poll(slider, dt) < 0 && g_slider_standby) {
             sb_charge_wake = 0;
             if (sb_dark) {
                 sound_play(SND_SIDE_OUT);
@@ -855,7 +855,7 @@ int main(int argc, char *argv[])
                 dark = sys_display(0) ? 1 : 2;
             }
         }
-        if (slider_edge > 0 && can_enter_standby(&ui, dark, in_settings, in_info, in_savedata)) {
+        if (g_slider_standby && slider_edge > 0 && can_enter_standby(&ui, dark, in_settings, in_info, in_savedata)) {
             run_standby(&list, &ui, &old, &slider, &last, &idle, &dark);
             continue;
         }

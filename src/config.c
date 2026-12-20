@@ -20,6 +20,7 @@ unsigned char g_shuffle;
 unsigned char g_screen_off;
 unsigned char g_auto_sleep;
 unsigned char g_auto_standby;
+unsigned char g_slider_standby = 1;
 unsigned char g_tab_apps = 1;
 unsigned char g_tab_library = 1;
 unsigned char g_tab_media = 1;
@@ -95,6 +96,8 @@ void config_load(const char *data_dir)
             g_auto_sleep = p[10] - '0';
         if ((p = strstr(buf, "autostandby=")) && p[12] >= '0' && p[12] <= '3')
             g_auto_standby = p[12] - '0';
+        if ((p = strstr(buf, "slider_standby=")))
+            g_slider_standby = p[15] != '0';
         g_control_center = 1;
         if ((p = strstr(buf, "dst=")) && p[4] >= '0' && p[4] <= '2')
             g_dt_dst = p[4] - '0';
@@ -149,12 +152,12 @@ void config_save(const char *data_dir)
     snprintf(path, sizeof(path), "%s/psp5.cfg", data_dir);
     int n = snprintf(buf, sizeof(buf),
                      "sound=%d\nsoundvol=%d\nbootanim=%d\nlang=%s\ntheme=%s\nthemeart=%d\nhidedupes=%d\nallgames=%d\nbattery=%d\n"
-                     "previews=%d\nshuffle=%d\nscreenoff=%d\nautosleep=%d\nautostandby=%d\ncontrol_center=%d\ndst=%d\ndatefmt=%d\ntimefmt=%d\n"
+                     "previews=%d\nshuffle=%d\nscreenoff=%d\nautosleep=%d\nautostandby=%d\nslider_standby=%d\ncontrol_center=%d\ndst=%d\ndatefmt=%d\ntimefmt=%d\n"
                      "tab_apps=%d\ntab_library=%d\ntab_media=%d\nmedia_music=%d\nmedia_pictures=%d\nmedia_videos=%d\n"
                      "launch_confirm=%d\nreduce_motion=%d\nbackdrop_fx=%d\nbtn_triangle=%d\nbtn_start=%d\nbtn_select=%d\ncharge_fx=%d\nwallpaper=%s\n",
                      g_sound_on ? 1 : 0, g_sound_vol <= 10 ? g_sound_vol : 10, g_boot_anim ? 1 : 0, lang_code(g_lang_setting), theme_cur()->code,
                      g_theme_art ? 1 : 0, g_hide_dupes ? 1 : 0, g_all_games ? 1 : 0, g_battery, g_previews ? 1 : 0,
-                     g_shuffle ? 1 : 0, g_screen_off, g_auto_sleep, g_auto_standby <= 3 ? g_auto_standby : 0, g_control_center ? 1 : 0,
+                     g_shuffle ? 1 : 0, g_screen_off, g_auto_sleep, g_auto_standby <= 3 ? g_auto_standby : 0, g_slider_standby ? 1 : 0, g_control_center ? 1 : 0,
                      g_dt_dst <= DT_DST_ADD ? g_dt_dst : DT_DST_KEEP,
                      g_dt_date <= DT_DATE_DMY ? g_dt_date : DT_DATE_YMD,
                      g_dt_time <= DT_TIME_12 ? g_dt_time : DT_TIME_24,
