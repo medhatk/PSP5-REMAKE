@@ -23,6 +23,7 @@
 #include "system.h"
 #include "launch.h"
 #include "arkcfg.h"
+#include "testrun.h"
 
 /* finns när launcherläget är pausat för att psp5 gick till XMB */
 static const char *paused_mark(void)
@@ -778,12 +779,15 @@ int sys_usbnet_probe(u32 timeout_ms)
 #define NID_DISP_SET_LIGHT 0x9E3C6DC6 /* sceDisplaySetBrightness(nivå, 0) */
 #define NID_DISP_GET_LIGHT 0x31C4BAA8 /* sceDisplayGetBrightness(&nivå, &okänt) */
 #define HOME_BIT           0x10000    /* PSP_CTRL_HOME */
+#define SLIDE_OPEN_BIT     0x20000000u /* PSP Go kernel ctrl bit: 1 = open, 0 = closed */
 #define WATCHDOG_US        3000000    /* menyn har stått still så länge: släpp HOME till systemet */
 
 static void *s_peek, *s_popup, *s_disp_on, *s_disp_off, *s_light_set, *s_light_get;
 static volatile int s_popup_off;  /* 1 = systemets HOME-dialog är avstängd */
 static volatile u32 s_heartbeat;  /* sceKernelGetSystemTimeLow() när menyn senast läste knapparna */
 static int s_light = -1;          /* ljusstyrkan innan skärmen släcktes */
+static int s_slider_closed;       /* cached PSP Go slider state from last kernel peek */
+static int s_slider_sampled;      /* 1 if sys_home_buttons() refreshed s_slider_closed */
 
 static void set_popup(int on)
 {
@@ -833,6 +837,10 @@ u32 sys_home_buttons(void)
     memset(&pad, 0, sizeof(pad));
     if (kcall(s_peek, (u32)&pad, 1) < 0)
         return 0;
+    if (s_model == 4) {
+        s_slider_closed = (pad.Buttons & SLIDE_OPEN_BIT) == 0;
+        s_slider_sampled = 1;
+    }
     u32 note = pad.Buttons & PSP_CTRL_NOTE;
     if (!s_popup_off) {
         /* ta inte över mitt i ett tryck – då skulle både systemets dialog och vår meny öppnas */
@@ -847,6 +855,29 @@ void sys_home_release(void)
 {
     if (s_popup_off)
         set_popup(1);
+}
+
+int sys_slider_closed(void)
+{
+    if (s_model != 4)
+        return 0;
+#ifdef PSP5_TEST
+    int ts = testrun_slider();
+    if (ts >= 0)
+        return ts ? 1 : 0;
+#endif
+    if (!s_peek)
+        return 0;
+    if (s_slider_sampled) {
+        s_slider_sampled = 0;
+        return s_slider_closed;
+    }
+    SceCtrlData pad;
+    memset(&pad, 0, sizeof(pad));
+    if (kcall(s_peek, (u32)&pad, 1) < 0)
+        return 0;
+    s_slider_closed = (pad.Buttons & SLIDE_OPEN_BIT) == 0;
+    return s_slider_closed;
 }
 
 int sys_display(int on)

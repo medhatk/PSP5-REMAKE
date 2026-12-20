@@ -516,12 +516,46 @@ static int run_action(int action, EntryList *list, Ui *ui)
         sceKernelDelayThread(100000); /* systemet tar över */
 }
 
+/* PSP Go slider edge tracker with debounce so mechanical bounce or waking while closed never re-triggers. */
+#define SLIDER_DEBOUNCE_S 0.12f
+
+typedef struct {
+    int closed;     /* debounced state: 1 = closed, 0 = open */
+    int raw;        /* latest raw reading */
+    float raw_time; /* seconds raw has stayed equal to raw */
+} SliderState;
+
+static void slider_resync(SliderState *s)
+{
+    int c = sys_slider_closed() ? 1 : 0;
+    s->closed = c;
+    s->raw = c;
+    s->raw_time = 0.0f;
+}
+
+/* Returns +1 on open->closed edge, -1 on closed->open edge, 0 otherwise. */
+static int slider_poll(SliderState *s, float dt)
+{
+    int now = sys_slider_closed() ? 1 : 0;
+    if (now != s->raw) {
+        s->raw = now;
+        s->raw_time = 0.0f;
+    } else if (s->raw != s->closed) {
+        s->raw_time += dt;
+        if (s->raw_time >= SLIDER_DEBOUNCE_S) {
+            s->closed = s->raw;
+            return s->closed ? 1 : -1;
+        }
+    }
+    return 0;
+}
+
 /* [medhatk] Standby Screen event loop:
  * - Preserves the current system/user display brightness (no brightness or CPU clock changes).
  * - Feeds sys_keep_awake() every ~1s and bypasses psp5's idle/sleep timers while open.
  * - Keeps read_pad() running so hardware HOME handling & watchdog stay active.
  * - Renders continuously using the normal launcher vblank cadence. */
-static int standby_mode(EntryList *list, Ui *ui, u32 *old)
+static int standby_mode(EntryList *list, Ui *ui, u32 *old, SliderState *slider)
 {
     (void)list;
     ui_standby_open(ui);
@@ -558,6 +592,23 @@ static int standby_mode(EntryList *list, Ui *ui, u32 *old)
         if (now - last_awake >= 1000000ULL) {
             sys_keep_awake();
             last_awake = now;
+        }
+
+        /* PSP Go slider opened: exit Standby completely, including out of Pocket Mode. */
+        if (slider_poll(slider, dt) < 0) {
+            sb_charge_wake = 0;
+            if (sb_dark) {
+                sound_play(SND_SIDE_OUT);
+                result = SB_NONE;
+                break;
+            }
+            if (!leaving) {
+                ui->seek_dir = ui->seeking = 0;
+                result = SB_UNLOCK;
+                leaving = 1;
+                ui->sb_leave = 0.001f;
+                sound_play(SND_SIDE_OUT);
+            }
         }
 
         if (sb_dark && chg_wake) {
@@ -641,6 +692,31 @@ static int standby_mode(EntryList *list, Ui *ui, u32 *old)
     return result;
 }
 
+static int can_enter_standby(const Ui *ui, int dark, int in_settings, int in_info, int in_savedata)
+{
+    return !dark && !in_settings && !in_info && !in_savedata &&
+           ui->intro >= 1.0f && ui->launch < 0 && !ui->launch_confirm && !ui->umd_video_confirm &&
+           !ui->del_open && !ui->video_player && ui->cc_leave <= 0.0f && !ui->qs_cfw_dirty;
+}
+
+static void run_standby(EntryList *list, Ui *ui, u32 *old, SliderState *slider, u64 *last, float *idle, int *dark)
+{
+    start_confirmed();
+    int r = standby_mode(list, ui, old, slider);
+    *last = sceKernelGetSystemTimeWide();
+    *idle = 0;
+    *dark = 0;
+    if (r == SB_SLEEP) {
+        sys_suspend();
+        for (int k = 0; k < 120 && !s_sleeping && s_running; k++) {
+            gfx_begin(RGBA(0, 0, 0, 255));
+            gfx_end();
+        }
+    } else if (r == SB_SHUTDOWN) {
+        run_action(SA_SHUTDOWN, list, ui);
+    }
+}
+
 int main(int argc, char *argv[])
 {
     setup_callbacks();
@@ -699,6 +775,8 @@ int main(int argc, char *argv[])
 #endif
 
     s_sleeping = s_resumed = 0; /* viloläge under startskärmen räknas inte */
+    SliderState slider;
+    slider_resync(&slider); /* do not trigger Standby on boot if slider starts closed */
     int in_settings = 0;
     int in_info = 0; /* the Game / App Information screen is open */
     int in_savedata = 0; /* the Saved Data Manager screen is open */
@@ -728,6 +806,7 @@ int main(int argc, char *argv[])
                 s_sleeping = s_resumed = 0;
                 osd_power_resync();
             }
+            slider_resync(&slider);
         }
         UiInput in;
         read_pad(&in, &old, g_control_center);
@@ -738,6 +817,7 @@ int main(int argc, char *argv[])
         if (dt > 0.05f)
             dt = 0.05f;
         osd_update(dt);
+        int slider_edge = slider_poll(&slider, dt);
         int chg_wake = osd_take_charge_wake();
         if (!s_start_ok) {
             up += dt;
@@ -775,22 +855,14 @@ int main(int argc, char *argv[])
                 dark = sys_display(0) ? 1 : 2;
             }
         }
-        if (!dark && g_auto_standby && g_auto_standby <= 3 && !in_settings && !in_info && !in_savedata &&
-            ui.launch < 0 && !ui.del_open && !ui.video_player && idle >= STANDBY_S[g_auto_standby]) {
-            start_confirmed();
-            int r = standby_mode(&list, &ui, &old);
-            last = sceKernelGetSystemTimeWide();
-            idle = 0;
-            dark = 0;
-            if (r == SB_SLEEP) {
-                sys_suspend();
-                for (int k = 0; k < 120 && !s_sleeping && s_running; k++) {
-                    gfx_begin(RGBA(0, 0, 0, 255));
-                    gfx_end();
-                }
-            } else if (r == SB_SHUTDOWN) {
-                run_action(SA_SHUTDOWN, &list, &ui);
-            }
+        if (slider_edge > 0 && can_enter_standby(&ui, dark, in_settings, in_info, in_savedata)) {
+            run_standby(&list, &ui, &old, &slider, &last, &idle, &dark);
+            continue;
+        }
+        if (g_auto_standby && g_auto_standby <= 3 &&
+            can_enter_standby(&ui, dark, in_settings, in_info, in_savedata) &&
+            idle >= STANDBY_S[g_auto_standby]) {
+            run_standby(&list, &ui, &old, &slider, &last, &idle, &dark);
             continue;
         }
         if (!dark && g_screen_off && idle >= SCREEN_OFF_S[g_screen_off])
@@ -864,6 +936,7 @@ int main(int argc, char *argv[])
                     in_settings = 0;
                     preview_pause(0);
                 }
+                slider_resync(&slider);
                 old = in.held;
                 continue;
             }
@@ -911,25 +984,13 @@ int main(int argc, char *argv[])
         }
         /* [medhatk] Launch Standby Screen from Control Center and reset idle/dim timers upon unlock */
         if (action == UI_STANDBY) {
-            start_confirmed();
-            int r = standby_mode(&list, &ui, &old);
-            last = sceKernelGetSystemTimeWide();
-            idle = 0;
-            dark = 0;
-            if (r == SB_SLEEP) {
-                sys_suspend();
-                for (int k = 0; k < 120 && !s_sleeping && s_running; k++) {
-                    gfx_begin(RGBA(0, 0, 0, 255));
-                    gfx_end();
-                }
-            } else if (r == SB_SHUTDOWN) {
-                run_action(SA_SHUTDOWN, &list, &ui);
-            }
+            run_standby(&list, &ui, &old, &slider, &last, &idle, &dark);
             continue;
         }
         if (action == UI_ACTION) { /* Control Center: viloläge, USB, filer, XMB, omstart, stäng av */
             if (run_action(ui.cc_action, &list, &ui))
                 app_start(&list, &ui, 0);
+            slider_resync(&slider);
             /* viloläge: skärmen har tonats till svart – håll den svart tills PSP:n somnar,
              * annars syns menyn en kort stund innan (sleep_and_wake tar sedan över) */
             for (int k = 0; ui.cc_action == SA_SUSPEND && k < 120 && !s_sleeping && s_running; k++) {

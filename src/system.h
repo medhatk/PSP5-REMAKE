@@ -51,6 +51,8 @@ int sys_home_init(void);
 u32 sys_home_buttons(void);
 /* Systemets HOME-dialog på igen – före spelstart, avslut och viloläge. */
 void sys_home_release(void);
+/* PSP Go display slider state: 1 = closed, 0 = open or unsupported model (non-Go / no ARK). */
+int sys_slider_closed(void);
 /* Släcker (0) eller tänder (1) skärmen. 0 = går inte (ingen ARK). */
 int sys_display(int on);
 

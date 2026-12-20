@@ -1,0 +1,68 @@
+# Automated PPSSPP test script for PSP Go slider standby trigger.
+# On model=4 (PSP Go): slider close enters Standby, slider open exits Standby (incl. Pocket Mode),
+# Settings blocks slider standby, sleep/resume while closed does not loop, and HOME unlock while
+# closed stays unlocked. On model=10 (PSP Street): every slider event is a no-op.
+wait 30
+press circle
+wait 180
+battery 72
+charging 0
+# 1) Slider close on home menu -> enters Standby Screen
+slider 1
+wait 30
+shot 01-slider-standby
+# 2) Slider open -> exits Standby Screen back to home menu
+slider 0
+wait 35
+shot 02-slider-unlock
+# 3) Guard test: Settings open -> slider close must NOT enter Standby
+press home
+wait 25
+press right
+wait 8
+press right
+wait 8
+press right
+wait 8
+press right
+wait 8
+press right
+wait 8
+press right
+wait 15
+press cross
+wait 35
+slider 1
+wait 30
+shot 03-settings-guard
+slider 0
+wait 20
+press circle
+wait 30
+# 4) Sleep while slider closed -> resume -> must NOT re-enter Standby
+slider 1
+wait 30
+sleep 1
+wait 20
+resume 1
+wait 30
+press circle
+wait 40
+shot 04-post-resume
+slider 0
+wait 25
+# 5) Pocket Mode (SELECT inside Standby) -> slider open exits Standby completely
+slider 1
+wait 30
+press select
+wait 20
+shot 05-pocket-dark
+slider 0
+wait 30
+shot 06-pocket-unlock
+# 6) Manual HOME unlock while slider remains closed -> stays unlocked
+slider 1
+wait 30
+press home
+wait 35
+shot 07-home-unlock-closed
