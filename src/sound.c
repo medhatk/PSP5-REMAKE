@@ -201,8 +201,15 @@ void sound_init(void)
     memset(s_voices, 0, sizeof(s_voices));
     memset(s_last_play, 0, sizeof(s_last_play));
     s_thread = sceKernelCreateThread("psp5_audio", audio_thread, 0x12, 0x4000, PSP_THREAD_ATTR_USER, NULL);
-    if (s_thread >= 0)
-        sceKernelStartThread(s_thread, 0, NULL);
+    if (s_thread >= 0 && sceKernelStartThread(s_thread, 0, NULL) < 0) {
+        sceKernelDeleteThread(s_thread);
+        s_thread = -1;
+    }
+    if (s_thread < 0) {
+        for (int i = 0; i < 100 && sceAudioChRelease(s_channel) < 0; i++)
+            sceKernelDelayThread(2000);
+        s_channel = -1;
+    }
 }
 
 static u16 wav_le16(const u8 *p)
@@ -553,7 +560,8 @@ void sound_term(void)
         s_thread = -1;
     }
     if (s_channel >= 0) {
-        sceAudioChRelease(s_channel);
+        for (int i = 0; i < 100 && sceAudioChRelease(s_channel) < 0; i++)
+            sceKernelDelayThread(2000);
         s_channel = -1;
     }
     sound_free_custom();

@@ -27,5 +27,7 @@ int meboot_start(int type);
 
 /* the image this program started the Engine with last (0 when it never did: the one the system started it with) */
 int meboot_current(void);
+/* clears the cached image state after PSP sleep/resume so the next meboot_start() reboots the ME */
+void meboot_reset_state(void);
 
 #endif

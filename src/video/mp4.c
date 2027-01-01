@@ -6,7 +6,7 @@
 #include <string.h>
 #include "mp4.h"
 
-#define MAX_MOOV (16 << 20)
+#define MAX_MOOV (8 << 20)
 
 static uint32_t be32(const uint8_t *p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
 static uint32_t be16(const uint8_t *p) { return ((uint32_t)p[0] << 8) | p[1]; }

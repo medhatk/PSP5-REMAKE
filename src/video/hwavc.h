@@ -19,7 +19,7 @@ void hwavc_log(void (*fn)(const char *tag, unsigned a, unsigned b, unsigned c, u
 /* The library that the route needs: the AV codec modules and flash0:/kd/mpeg_vsh.prx loaded and started. 0 when it is up (or was), else a negative number of the step that failed (-1 AV codec,
  * -2 loading the module, -3 starting it). hwlib_down() undoes only what hwlib_up() did. */
 int hwlib_up(void);
-void hwlib_down(void);
+int hwlib_down(void);
 int hwlib_is_up(void);
 
 /* Opens a decoder (the library must be up and the Engine started with the image that fits the stream): sps and pps are the NAL units as the file has them (header byte first, no start code), nal_prefix the
@@ -37,6 +37,6 @@ int hwavc_reset(HwAvc *h);
  * accepted). Picture k (the first HWAVC_PICS of them) is written as RGBA (8 bits each, GU_PSM_8888) with 512 pixels a row to rgb[k] (aligned to 64 bytes, room for 512 x the height rounded up to 16) when
  * that is not NULL (rgb itself may be NULL: nothing is converted, the pictures are only counted; a picture after the first HWAVC_PICS is only counted); *w and *h are the size of the first. 0 when it is done, a negative number of
  * the step that failed otherwise (-1 sceMpegGetAvcNalAu, -2 sceMpegAvcDecode, -3 sceMpegAvcDecodeDetail2 or a picture it cannot take, -4 sceMpegBaseCscAvc); *err is the library's answer. */
-int hwavc_decode(HwAvc *h, void *sample, int size, int mode, void *rgb[HWAVC_PICS], int *pics, int *w, int *h_out, unsigned *err);
+int hwavc_decode(HwAvc *h, void *sample, int size, int mode, void *rgb[HWAVC_PICS], int max_h, int *pics, int *w, int *h_out, unsigned *err);
 
 #endif

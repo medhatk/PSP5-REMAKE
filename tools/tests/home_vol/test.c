@@ -235,6 +235,12 @@ int sceKernelDeleteThread(SceUID thid)
     return 0;
 }
 
+int sceKernelTerminateDeleteThread(SceUID thid)
+{
+    (void)thid;
+    return 0;
+}
+
 int sceCtrlPeekBufferPositive(SceCtrlData *pad, int count)
 {
     (void)count;
@@ -287,6 +293,7 @@ const char *sceKernelInitFileName(void) { return "disc0:/PSP_GAME/SYSDIR/EBOOT.B
 int scePowerIsBatteryExist(void) { return 1; }
 int scePowerGetBatteryLifePercent(void) { return 80; }
 int scePowerIsBatteryCharging(void) { return 0; }
+int scePowerIsPowerOnline(void) { return 0; }
 int scePowerGetBatteryLifeTime(void) { return 240; }
 int scePowerTick(int type) { (void)type; return 0; }
 

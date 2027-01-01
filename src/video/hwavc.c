@@ -80,7 +80,7 @@ int hwlib_up(void)
     return 0;
 }
 
-void hwlib_down(void)
+int hwlib_down(void)
 {
     if (s_vsh >= 0) {
         int status = 0;
@@ -88,19 +88,20 @@ void hwlib_down(void)
             int r = sceKernelStopModule(s_vsh, 0, NULL, &status, NULL);
             L("hwl-stop", (unsigned)r, (unsigned)status, 0, 0);
             if (r < 0 || status < 0)
-                return; /* (it is not stopped: it stays loaded, nothing is unloaded under it) */
+                return 0; /* (it is not stopped: it stays loaded, nothing is unloaded under it) */
             s_started = 0;
         }
         int r = sceKernelUnloadModule(s_vsh);
         L("hwl-unload", (unsigned)r, 0, 0, 0);
         if (r < 0)
-            return;
+            return 0;
         s_vsh = -1;
     }
     if (s_av_owned) {
         sceUtilityUnloadAvModule(PSP_AV_MODULE_AVCODEC);
         s_av_owned = 0;
     }
+    return 1;
 }
 
 /* ---------------------------------------------------------------------- */
@@ -251,7 +252,7 @@ void hwavc_close(HwAvc *h)
     free(h);
 }
 
-int hwavc_decode(HwAvc *h, void *sample, int size, int mode, void *rgb[HWAVC_PICS], int *pics, int *w, int *h_out, unsigned *err)
+int hwavc_decode(HwAvc *h, void *sample, int size, int mode, void *rgb[HWAVC_PICS], int max_h, int *pics, int *w, int *h_out, unsigned *err)
 {
     int log = h->calls < 3;
     h->calls++;
@@ -303,9 +304,10 @@ int hwavc_decode(HwAvc *h, void *sample, int size, int mode, void *rgb[HWAVC_PIC
     for (int k = 0; k < n && k < HWAVC_PICS; k++) { /* (the pictures after the first three are counted, not converted) */
         PicInfo *info = d->info + k;
         PicYuv *yuv = d->yuv + k;
-        if (info->width <= 0 || info->width > FRAME_W || info->height <= 0 || info->height > 512) {
+        int hcap = (max_h > 0 && max_h < 512) ? max_h : 512;
+        if (info->width <= 0 || info->width > FRAME_W || info->height <= 0 || info->height > hcap) {
             *err = 0x80000001u;
-            L("hwd-size", (unsigned)info->width, (unsigned)info->height, (unsigned)k, 0);
+            L("hwd-size", (unsigned)info->width, (unsigned)info->height, (unsigned)k, (unsigned)hcap);
             return -3;
         }
         if (k == 0) {

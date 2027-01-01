@@ -12,13 +12,14 @@
 #include <stddef.h>
 #include "arkcfg.h"
 
-#define MAX_EXTRA 64
+#define MAX_EXTRA 256
 #define LINE_LEN 160
 
 CfwConf g_cfw;
 int g_arkcfg_ark4;
 static char s_extra[MAX_EXTRA][LINE_LEN];
 static int s_extra_count;
+static int s_extra_truncated;
 
 static const char *CLOCK_KEYS[CLOCK_COUNT] = { "", "133", "222", "333", "383", "403", "423", "443" };
 
@@ -39,12 +40,15 @@ static void set_defaults(void)
     g_cfw.vitamute = 1;
     g_cfw.qaflags = 1;
     s_extra_count = 0;
+    s_extra_truncated = 0;
 }
 
 static void keep_line(const char *line)
 {
     if (s_extra_count < MAX_EXTRA)
         snprintf(s_extra[s_extra_count++], LINE_LEN, "%s", line);
+    else
+        s_extra_truncated = 1;
 }
 
 static char *trim(char *s)
@@ -168,13 +172,18 @@ int arkcfg_load(const char *path)
         sceIoClose(fd);
         return 0;
     }
-    char *buf = malloc(size + 1);
+    char *buf = malloc((size_t)size + 1);
     if (!buf) {
         sceIoClose(fd);
         return 0;
     }
-    buf[sceIoRead(fd, buf, size) > 0 ? size : 0] = 0;
+    int got = sceIoRead(fd, buf, size);
     sceIoClose(fd);
+    if (got != size) {
+        free(buf);
+        return 0;
+    }
+    buf[got] = 0;
 
     /* filen finns: börja från noll som arkMenu gör (inte från standardvärden) */
     memset(&g_cfw, 0, sizeof(g_cfw));
@@ -209,19 +218,38 @@ int arkcfg_load(const char *path)
     return 1;
 }
 
-/* hela filen byggs i minnet och skrivs med ett anrop */
+/* hela filen byggs i minnet och skrivs atomärt */
 typedef struct {
-    char data[8 * 1024];
+    char *data;
     int len;
+    int cap;
+    int overflow;
 } OutBuf;
 
 static void put(OutBuf *fd, const char *s)
 {
-    int n = strlen(s);
-    if (fd->len + n < (int)sizeof(fd->data)) {
-        memcpy(fd->data + fd->len, s, n);
-        fd->len += n;
+    if (fd->overflow)
+        return;
+    int n = (int)strlen(s);
+    if (fd->len + n + 1 > fd->cap) {
+        int ncap = fd->cap ? fd->cap * 2 : 8192;
+        while (ncap < fd->len + n + 1)
+            ncap *= 2;
+        if (ncap > 128 * 1024) {
+            fd->overflow = 1;
+            return;
+        }
+        char *grown = realloc(fd->data, (size_t)ncap);
+        if (!grown) {
+            fd->overflow = 1;
+            return;
+        }
+        fd->data = grown;
+        fd->cap = ncap;
     }
+    memcpy(fd->data + fd->len, s, (size_t)n);
+    fd->len += n;
+    fd->data[fd->len] = 0;
 }
 
 static void put_setting(OutBuf *fd, const char *name, int on)
@@ -246,11 +274,57 @@ static void put_clock(OutBuf *fd, const char *runlevel, int clock)
     put(fd, line);
 }
 
+static int write_cfg_atomic(const char *path, const char *data, int len)
+{
+    char tmp[220], bak[220];
+    int tn = snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    int bn = snprintf(bak, sizeof(bak), "%s.bak", path);
+    if (tn <= 0 || tn >= (int)sizeof(tmp) || bn <= 0 || bn >= (int)sizeof(bak))
+        return 0;
+    SceUID f = sceIoOpen(tmp, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
+    if (f < 0)
+        return 0;
+    int off = 0, ok = 1;
+    while (off < len) {
+        int w = sceIoWrite(f, data + off, len - off);
+        if (w <= 0) {
+            ok = 0;
+            break;
+        }
+        off += w;
+    }
+    if (sceIoClose(f) < 0)
+        ok = 0;
+    if (!ok) {
+        sceIoRemove(tmp);
+        return 0;
+    }
+    SceIoStat st;
+    int had_old = sceIoGetstat(path, &st) >= 0;
+    if (had_old) {
+        sceIoRemove(bak);
+        if (sceIoRename(path, bak) < 0) {
+            sceIoRemove(tmp);
+            return 0;
+        }
+    }
+    if (sceIoRename(tmp, path) < 0) {
+        sceIoRemove(tmp);
+        if (had_old)
+            sceIoRename(bak, path);
+        return 0;
+    }
+    if (had_old)
+        sceIoRemove(bak);
+    return 1;
+}
+
 int arkcfg_save(const char *path)
 {
-    static OutBuf out;
+    if (!path || !path[0] || s_extra_truncated)
+        return 0;
+    OutBuf out = { 0 };
     OutBuf *fd = &out;
-    out.len = 0;
 
     put_setting(fd, "usbcharge", g_cfw.usbcharge);
     if (g_cfw.clock_game == g_cfw.clock_vsh) {
@@ -310,24 +384,19 @@ int arkcfg_save(const char *path)
     }
 
     int ok = 0;
-    SceUID f = sceIoOpen(path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
-    if (f >= 0) {
-        ok = sceIoWrite(f, out.data, out.len) == out.len;
-        sceIoClose(f);
-    }
-    /* ARK-5 med flash-installation läser flash1:/SETTINGS.TXT om ARK_01234 saknar filen –
-     * håll även flash1:/SETTINGS.TXT uppdaterad om den finns (issue #19, #23) */
-    if (!g_arkcfg_ark4) {
-        SceIoStat st;
-        if (!ok || sceIoGetstat("flash1:/SETTINGS.TXT", &st) >= 0) {
-            SceUID ff = sceIoOpen("flash1:/SETTINGS.TXT", PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
-            if (ff >= 0) {
-                int fok = sceIoWrite(ff, out.data, out.len) == out.len;
-                sceIoClose(ff);
+    if (!out.overflow && out.data) {
+        ok = write_cfg_atomic(path, out.data, out.len);
+        /* ARK-5 med flash-installation läser flash1:/SETTINGS.TXT om ARK_01234 saknar filen –
+         * håll även flash1:/SETTINGS.TXT uppdaterad om den finns (issue #19, #23) */
+        if (!g_arkcfg_ark4) {
+            SceIoStat st;
+            if (!ok || sceIoGetstat("flash1:/SETTINGS.TXT", &st) >= 0) {
+                int fok = write_cfg_atomic("flash1:/SETTINGS.TXT", out.data, out.len);
                 if (!ok)
                     ok = fok;
             }
         }
     }
+    free(out.data);
     return ok;
 }

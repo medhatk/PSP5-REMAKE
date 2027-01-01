@@ -35,7 +35,20 @@ typedef struct {
 } Job;
 static Job s_q[QUEUE];
 static volatile unsigned s_qhead, s_qtail; /* `head`: given, `tail`: done (moved by the thread after the card has it) */
-static SceUID s_sema = -1, s_thread = -1;
+static volatile int s_quit;
+static SceUID s_sema = -1, s_note_sema = -1, s_thread = -1;
+
+static void note_lock(void)
+{
+    if (s_note_sema >= 0)
+        sceKernelWaitSema(s_note_sema, 1, NULL);
+}
+
+static void note_unlock(void)
+{
+    if (s_note_sema >= 0)
+        sceKernelSignalSema(s_note_sema, 1);
+}
 
 static void dir_path(char *out, int n) { snprintf(out, (size_t)n, "%s/logs", PSP5_DATA_DIR); }
 static void file_path(int a, const char *ext, char *out, int n) { snprintf(out, (size_t)n, "%s/logs/%s.%s", PSP5_DATA_DIR, NAME[a], ext); }
@@ -63,19 +76,24 @@ void logs_note(LogArea a, const char *fmt, ...)
 {
     if (a < 0 || a >= LOG_AREAS)
         return;
-    unsigned h = s_head[a];
-    char *slot = s_notes[a][h % NOTES];
+    char tmp[NOTE_LEN];
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(slot, NOTE_LEN, fmt, ap);
+    vsnprintf(tmp, sizeof(tmp), fmt, ap);
     va_end(ap);
-    slot[NOTE_LEN - 1] = 0;
+    tmp[NOTE_LEN - 1] = 0;
+    note_lock();
+    unsigned h = s_head[a];
+    memcpy(s_notes[a][h % NOTES], tmp, NOTE_LEN);
+    __sync_synchronize();
     s_head[a] = h + 1;
+    note_unlock();
 }
 
 /* the steps since the last entry, oldest first, each on a line of its own and two spaces in */
 static int notes_text(int a, char *out, int cap)
 {
+    note_lock();
     unsigned h = s_head[a], from = s_clear[a];
     if (h - from > NOTES)
         from = h - NOTES;
@@ -88,6 +106,7 @@ static int notes_text(int a, char *out, int cap)
         if (n >= cap)
             n = cap - 1;
     }
+    note_unlock();
     return n;
 }
 
@@ -227,6 +246,8 @@ static int writer(SceSize args, void *argp)
             __sync_synchronize();
             s_qtail++;
         }
+        if (s_quit)
+            break;
         sceKernelSleepThread(); /* (a wake-up that came before this is counted: nothing is lost) */
     }
     return 0;
@@ -235,12 +256,13 @@ static int writer(SceSize args, void *argp)
 /* gives the thread a job; 0 when there is no place (the job is dropped: a log is not worth a wait) */
 static int give(int kind, int a, const char *text)
 {
-    if (s_thread < 0) { /* no thread: here, as it would have been done */
+    if (s_thread < 0 || s_sema < 0) { /* no thread: here, as it would have been done */
         run_job(kind, a, text);
         return 1;
     }
-    sceKernelWaitSema(s_sema, 1, NULL);
-    int ok = s_qhead - s_qtail < QUEUE;
+    if (sceKernelWaitSema(s_sema, 1, NULL) < 0)
+        return 0;
+    int ok = !s_quit && (s_qhead - s_qtail < QUEUE);
     if (ok) {
         Job *j = &s_q[s_qhead % QUEUE];
         j->kind = (unsigned char)kind;
@@ -250,7 +272,7 @@ static int give(int kind, int a, const char *text)
         s_qhead++;
     }
     sceKernelSignalSema(s_sema, 1);
-    if (ok)
+    if (ok && s_thread >= 0)
         sceKernelWakeupThread(s_thread);
     return ok;
 }
@@ -273,15 +295,20 @@ void logs_fail(LogArea a, const char *fmt, ...)
     vsnprintf(msg, sizeof(msg), fmt, ap);
     va_end(ap);
     unsigned h = hash(msg);
-    if (h == s_lasthash[a] || s_count[a] >= LOGS_PER_RUN) /* (the same again, or too many for one run) */
+    note_lock();
+    int dup = (h == s_lasthash[a] || s_count[a] >= LOGS_PER_RUN);
+    note_unlock();
+    if (dup) /* (the same again, or too many for one run) */
         return;
     char text[ENTRY_MAX];
     compose(a, msg, text, (int)sizeof(text));
     if (!give(J_ENTRY, a, text)) /* (no place in the queue: nothing was written and nothing is counted) */
         return;
+    note_lock();
     s_lasthash[a] = h;
     s_count[a]++;
     s_clear[a] = s_head[a]; /* (the steps are in the entry now: the next one starts from here) */
+    note_unlock();
 }
 
 static void marker_text(int a, const char *what, char *out, int cap)
@@ -360,7 +387,12 @@ void logs_init(void)
         recover(a);
     if (s_thread >= 0) /* (called again: the thread is there) */
         return;
-    s_sema = sceKernelCreateSema("psp5_logs", 0, 1, 1, NULL);
+    s_quit = 0;
+    s_qhead = s_qtail = 0;
+    if (s_note_sema < 0)
+        s_note_sema = sceKernelCreateSema("psp5_logn", 0, 1, 1, NULL);
+    if (s_sema < 0)
+        s_sema = sceKernelCreateSema("psp5_logs", 0, 1, 1, NULL);
     if (s_sema < 0)
         return;
     SceUID th = sceKernelCreateThread("psp5_logs", writer, 0x26, 0x2000, 0, NULL);
@@ -368,4 +400,28 @@ void logs_init(void)
         s_thread = th;
     else if (th >= 0)
         sceKernelDeleteThread(th);
+}
+
+void logs_term(void)
+{
+    logs_flush();
+    if (s_thread >= 0) {
+        s_quit = 1;
+        __sync_synchronize();
+        sceKernelWakeupThread(s_thread);
+        SceUInt to = 3000000;
+        if (sceKernelWaitThreadEnd(s_thread, &to) < 0)
+            sceKernelTerminateDeleteThread(s_thread);
+        else
+            sceKernelDeleteThread(s_thread);
+        s_thread = -1;
+    }
+    if (s_sema >= 0) {
+        sceKernelDeleteSema(s_sema);
+        s_sema = -1;
+    }
+    if (s_note_sema >= 0) {
+        sceKernelDeleteSema(s_note_sema);
+        s_note_sema = -1;
+    }
 }

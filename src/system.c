@@ -315,16 +315,20 @@ void sys_recovery(void)
 {
     if (!s_has_ark)
         return;
-    char path[200];
+    static char path[200];
     /* som arkMenu: RECOVERY.PBP om den finns, annars den klassiska PRX-menyn */
     snprintf(path, sizeof(path), "%sRECOVERY.PBP", s_ark_dir);
     if (exists(path)) {
         struct SceKernelLoadExecVSHParam param;
         memset(&param, 0, sizeof(param));
+        param.size = sizeof(param);
         param.args = strlen(path) + 1;
         param.argp = path;
         param.key = "game";
-        sctrlKernelLoadExecVSHWithApitype(0x141, path, &param);
+        if (sctrlKernelLoadExecVSHWithApitype(0x141, path, &param) >= 0) {
+            for (;;)
+                sceKernelDelayThread(100000);
+        }
         return;
     }
     snprintf(path, sizeof(path), "%sRECOVERY.PRX", s_ark_dir);
@@ -790,7 +794,9 @@ int sys_usbnet_probe(u32 timeout_ms)
 #define WATCHDOG_US        3000000    /* menyn har stått still så länge: släpp HOME till systemet */
 
 static void *s_peek, *s_popup, *s_disp_on, *s_disp_off, *s_light_set, *s_light_get;
-static volatile int s_popup_off;  /* 1 = systemets HOME-dialog är avstängd */
+static SceUID s_home_lock = -1;
+static volatile int s_popup_off;      /* 1 = systemets HOME-dialog är avstängd */
+static volatile int s_home_suspended; /* 1 = viloläge pågår, ta inte tillbaka HOME */
 static volatile u32 s_heartbeat;  /* sceKernelGetSystemTimeLow() när menyn senast läste knapparna */
 static int s_light = -1;          /* ljusstyrkan innan skärmen släcktes */
 static int s_slider_closed;       /* cached PSP Go slider state from last kernel peek */
@@ -798,8 +804,15 @@ static int s_slider_sampled;      /* 1 if sys_home_buttons() refreshed s_slider_
 
 static void set_popup(int on)
 {
-    if (s_popup && kcall(s_popup, on, 0) >= 0)
+    if (!s_popup)
+        return;
+    SceUID lk = s_home_lock;
+    SceUInt to = 50000;
+    int locked = (lk >= 0 && sceKernelWaitSema(lk, 1, &to) >= 0);
+    if (kcall(s_popup, on, 0) >= 0)
         s_popup_off = !on;
+    if (locked)
+        sceKernelSignalSema(lk, 1);
 }
 
 /* Hänger sig psp5 med dialogen avstängd skulle HOME inte gå att använda – vakthunden slår på
@@ -828,16 +841,24 @@ int sys_home_init(void)
         s_peek = s_popup = NULL;
         return 0;
     }
+    if (s_home_lock < 0)
+        s_home_lock = sceKernelCreateSema("psp5_hlk", 0, 1, 1, NULL);
+    s_home_suspended = 0;
     s_heartbeat = sceKernelGetSystemTimeLow();
     int th = sceKernelCreateThread("psp5_home", home_watchdog, 0x10, 0x1000, PSP_THREAD_ATTR_USER, NULL);
-    if (th >= 0)
-        sceKernelStartThread(th, 0, NULL);
+    if (th >= 0 && sceKernelStartThread(th, 0, NULL) < 0)
+        sceKernelDeleteThread(th);
     return 1;
+}
+
+int sys_home_available(void)
+{
+    return s_peek != NULL;
 }
 
 u32 sys_home_buttons(void)
 {
-    if (!s_peek)
+    if (!s_peek || s_home_suspended)
         return 0;
     s_heartbeat = sceKernelGetSystemTimeLow();
     SceCtrlData pad;
@@ -851,7 +872,7 @@ u32 sys_home_buttons(void)
     u32 note = pad.Buttons & PSP_CTRL_NOTE;
     if (!s_popup_off) {
         /* ta inte över mitt i ett tryck – då skulle både systemets dialog och vår meny öppnas */
-        if (!(pad.Buttons & HOME_BIT))
+        if (!s_home_suspended && !(pad.Buttons & HOME_BIT))
             set_popup(0);
         return note;
     }
@@ -862,6 +883,14 @@ void sys_home_release(void)
 {
     if (s_popup_off)
         set_popup(1);
+}
+
+void sys_home_suspend(int suspended)
+{
+    s_home_suspended = suspended ? 1 : 0;
+    __sync_synchronize();
+    if (suspended)
+        sys_home_release();
 }
 
 int sys_slider_closed(void)

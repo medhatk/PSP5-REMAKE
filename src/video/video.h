@@ -90,5 +90,7 @@ int video_failed(const Video *v); /* the decoder gave up: the video cannot go on
 const char *video_error(const Video *v); /* a human-readable reason when opening or playback failed; NULL otherwise */
 /* 1 when the PSP's video library gave a fatal error earlier (the decoder's own, or a semaphore of its that is gone): after that every video fails, and video_open() refuses them, until psp5 is started again */
 int video_poisoned(void);
+/* resets cached AV module load state after external unload (e.g. app_stop() / preview_stop()) */
+void video_reset_modules(void);
 
 #endif

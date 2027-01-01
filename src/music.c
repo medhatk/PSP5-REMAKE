@@ -567,15 +567,19 @@ static void scan_library(void)
         if (!sys_ms_is_ef())
             scan_dir("ms0:/MUSIC", NULL, 0, buf);
         scan_dir("ef0:/MUSIC", NULL, 0, buf); /* PSP Go:s internminne */
-        if (s_want_path[0]) {
+        char want[256];
+        control_lock();
+        snprintf(want, sizeof(want), "%s", s_want_path);
+        control_unlock();
+        if (want[0]) {
             int found = 0;
             for (int i = 0; i < s_scan_count; i++)
-                if (!strcasecmp(s_scan_items[i].t.path, s_want_path))
+                if (!strcasecmp(s_scan_items[i].t.path, want))
                     found = 1;
             if (!found) {
-                const char *base = strrchr(s_want_path, '/');
-                base = base ? base + 1 : s_want_path;
-                add_track(s_want_path, base, NULL, buf);
+                const char *base = strrchr(want, '/');
+                base = base ? base + 1 : want;
+                add_track(want, base, NULL, buf);
             }
         }
         free(buf);
@@ -1034,10 +1038,10 @@ static int play_frame(void)
     if (samples <= 0 || samples > MAX_SAMPLES)
         return -1;
     /* kanalen reserveras för en hel bildruta: 1152 prover (MPEG-1) eller 576 (MPEG-2/2.5);
-     * en kortare bildruta fylls ut i stället för att kanalen byts */
-    int want = samples > 576 ? 1152 : 576;
-    if (s_src_rate == s_rate && s_src_samples >= samples)
-        want = s_src_samples;
+     * lås blockstorleken till spårets s_spf så att MPEG-2 efter M4A (1024) inte fylls med tystnad */
+    int want = s_spf ? (s_spf > 576 ? 1152 : 576) : (samples > 576 ? 1152 : 576);
+    if (want < samples)
+        want = samples > 576 ? 1152 : 576;
     if (!src_reserve(want, s_rate))
         return -1;
     void *out = pcm;
@@ -1159,16 +1163,18 @@ static int player_thread(SceSize args, void *argp)
     scan_library();
     s_scanning = 0;
     sceKernelChangeThreadPriority(0, 0x14);
+    char want[256];
     control_lock();
     s_q_tail = s_q_head; /* kommandon från innan listan fanns gäller inte */
+    snprintf(want, sizeof(want), "%s", s_want_path);
+    s_want_path[0] = 0;
     control_unlock();
-    if (s_want_path[0]) {
+    if (want[0]) {
         for (int i = 0; i < s_count; i++)
-            if (!strcasecmp(s_items[i].t.path, s_want_path)) {
+            if (!strcasecmp(s_items[i].t.path, want)) {
                 start_at(i);
                 break;
             }
-        s_want_path[0] = 0;
     }
     int failures = 0;
     while (!s_quit) {

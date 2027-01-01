@@ -265,5 +265,7 @@ void ui_ensure_visible_tab(Ui *ui);
 /* bilderna i PICTURE, PSP/PHOTO och PSP/SCREENSHOT (inläses i bakgrunden) – till bakgrundsbilderna i inställningarna */
 int ui_pic_count(void);
 const char *ui_pic_path(int i);
+/* Stoppar mediatråden före umd_stop()/music_term() vid nedstängning. */
+void ui_media_stop(void);
 
 #endif

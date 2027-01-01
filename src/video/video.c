@@ -219,7 +219,7 @@ struct Video {
     VideoYuv yuv[3];
     void *ybuf[3];
     int vnext, anext;
-    int src_eof;
+    volatile int src_eof;
     /* sceMpeg */
     int mpeg_up, lib_up;
     SceMpeg mpeg;
@@ -238,7 +238,7 @@ struct Video {
     VideoFrame pic;
     int have_pic;
     /* the sound */
-    int audio_ok;
+    volatile int audio_ok;
     int rate;
     SceUID athread;
     volatile int quit, paused, reset, started;
@@ -250,7 +250,7 @@ struct Video {
     unsigned char *aac_in;
     short *aac_out;
     double a_base;
-    int a_has_base;
+    volatile int a_has_base;
     /* time */
     double clock, skip_until;
     int clock_audio;
@@ -322,6 +322,11 @@ static void free_hw_buffers(Video *v)
 
 /* the PSP's decoders are loaded once, the first time a video is opened */
 static int s_modules;
+
+void video_reset_modules(void)
+{
+    s_modules = 0;
+}
 
 static int load_modules(void)
 {
@@ -641,6 +646,7 @@ static int decode_aac(Video *v)
         return 1; /* a frame that cannot be read is skipped: the sound goes on with the next */
     if (!v->a_has_base) {
         v->a_base = mp4_audio_time(v->mp4, i);
+        __sync_synchronize();
         v->a_has_base = 1;
     }
     if (!(v->stage & 4)) {
@@ -671,6 +677,7 @@ static int decode_atrac(Video *v)
         return 2; /* a jump: the sound before the time that was asked for is taken out of the stream and not played */
     if (!v->a_has_base) {
         v->a_base = au_sec(&v->au_atrac);
+        __sync_synchronize();
         v->a_has_base = 1;
     }
     r = sceMpegAtracDecode(&v->mpeg, &v->au_atrac, v->pcm_tmp, v->atrac_first);
@@ -891,7 +898,7 @@ static void pmf_header_info(Video *v)
             v->w = e[12] * 16;
             v->h = e[13] * 16;
             unsigned ep_off = be32(e + 4), n = be32(e + 8);
-            if (n > 0 && n < 100000 && ep_off + n * 10 <= v->stream_off) {
+            if (n > 0 && n < 100000 && (uint64_t)ep_off + (uint64_t)n * 10ull <= (uint64_t)v->stream_off) {
                 /* the entry points are in the part of the header that is read in full (stream_off bytes) */
                 v->n_ep = (int)n;
             }
@@ -1084,7 +1091,8 @@ static void hw_start(Video *v)
     logs_step(LOG_VIDEO, "the PSP's own decoder: a session opens");
     HwAvc *h = hwavc_open(sps, sl, pps, pl, mp4_nal_size(v->mp4));
     unsigned char *buf = h ? memalign(64, (size_t)(v->au_cap + 63) & ~63u) : NULL;
-    unsigned char *rgb = h ? memalign(64, (size_t)FRAME_W * (size_t)((v->h + 15) & ~15) * 4) : NULL;
+    int probe_max_h = (v->h + 15) & ~15;
+    unsigned char *rgb = h ? memalign(64, (size_t)FRAME_W * (size_t)probe_max_h * 4) : NULL;
     int ok = 0, probe_w = 0, probe_h = 0;
     if (h && buf && rgb) { /* the first samples decoded as a test (the decoder is some samples behind: the first gives no picture): every error of the library shows here, before a picture is wanted */
         void *rgbs[HWAVC_PICS] = { rgb, NULL, NULL };
@@ -1092,7 +1100,7 @@ static void hw_start(Video *v)
         for (int i = 0; i < 12 && i < mp4_video_count(v->mp4); i++) {
             int size = mp4_video_read(v->mp4, i, buf, v->au_cap), pics = 0, w = 0, hh = 0;
             unsigned err = 0;
-            int r = size > 0 ? hwavc_decode(h, buf, size, i == 0 ? 3 : 0, rgbs, &pics, &w, &hh, &err) : -9;
+            int r = size > 0 ? hwavc_decode(h, buf, size, i == 0 ? 3 : 0, rgbs, probe_max_h, &pics, &w, &hh, &err) : -9;
             crumb4("hw-probe", i, r, (int)err, pics * 1000000 + w * 1000 + hh); /* the sample, the step that failed (0: none), the library's answer, the pictures and their size */
             if (r != 0)
                 break;
@@ -1129,8 +1137,23 @@ static int old_route_up(Video *v)
 {
     if (v->has_session_options && !v->session_options.allow_legacy_mpeg)
         return 0;
+    if (hwlib_is_up()) {
+        v->why = "the VSH hardware decoder library is still loaded";
+        crumb("open-fail", __LINE__, 0);
+        return 0;
+    }
     if (s_poisoned)
         return -1;
+    if (v->kind == VK_MP4) {
+        if (!v->au[0])
+            v->au[0] = malloc((size_t)v->au_cap + 4096);
+        if (!v->au[1])
+            v->au[1] = malloc((size_t)v->au_cap + 4096);
+        if (!v->au[0] || !v->au[1]) {
+            crumb("open-fail", __LINE__, 0);
+            return 0;
+        }
+    }
     logs_step(LOG_VIDEO, "the games' library: its modules load");
     if (!load_modules()) {
         crumb("open-fail", __LINE__, 0);
@@ -1346,20 +1369,24 @@ static Video *video_open_internal(const char *path, const VideoOpenOptions *opti
         const unsigned char *e0 = NULL;
         int streams = (whole[0x80] << 8) | whole[0x81];
         for (int i = 0; i < streams && i < 8; i++)
-            if ((whole[0x82 + 16 * i] & 0xF0) == 0xE0)
+            if ((whole[0x82 + 16 * i] & 0xF0) == 0xE0 && !e0)
                 e0 = whole + 0x82 + 16 * i;
         pmf_header_info(v);
         if (e0 && v->n_ep > 0) {
             unsigned ep_off = be32(e0 + 4);
-            v->ep = malloc((size_t)v->n_ep * sizeof(*v->ep));
-            if (v->ep)
-                for (int i = 0; i < v->n_ep; i++) {
-                    const unsigned char *x = whole + ep_off + 10 * (size_t)i;
-                    v->ep[i].pts = be32(x + 2);
-                    v->ep[i].off = be32(x + 6);
-                }
-            else
+            if ((uint64_t)ep_off + (uint64_t)v->n_ep * 10ull <= (uint64_t)v->stream_off) {
+                v->ep = malloc((size_t)v->n_ep * sizeof(*v->ep));
+                if (v->ep)
+                    for (int i = 0; i < v->n_ep; i++) {
+                        const unsigned char *x = whole + ep_off + 10 * (size_t)i;
+                        v->ep[i].pts = be32(x + 2);
+                        v->ep[i].off = be32(x + 6);
+                    }
+                else
+                    v->n_ep = 0;
+            } else {
                 v->n_ep = 0;
+            }
         }
         free(whole);
         v->audio_ok = v->pmf_atrac;
@@ -1380,9 +1407,7 @@ static Video *video_open_internal(const char *path, const VideoOpenOptions *opti
             { crumb("open-fail", __LINE__, 0); goto fail; }
         }
         v->sample = malloc((size_t)v->au_cap);
-        v->au[0] = malloc((size_t)v->au_cap + 4096);
-        v->au[1] = malloc((size_t)v->au_cap + 4096);
-        if (!v->sample || !v->au[0] || !v->au[1]) {
+        if (!v->sample) {
             VLOG("no memory for the samples\n");
             result = VIDEO_OPEN_OUT_OF_MEMORY;
             { crumb("open-fail", __LINE__, 0); goto fail; }
@@ -1996,7 +2021,7 @@ static int hw_step(Video *v)
         rgb[k] = dst[k] >= 0 ? v->fbuf[dst[k]] : NULL;
     unsigned long long a = now_us();
     if (sz > 0)
-        hr = hwavc_decode(v->hwd, v->hwbuf, sz, mode, rgb, &pics, &ww, &hh, &err);
+        hr = hwavc_decode(v->hwd, v->hwbuf, sz, mode, rgb, (v->h + 15) & ~15, &pics, &ww, &hh, &err);
     unsigned took = (unsigned)(now_us() - a);
     v->soft_us += took;
     v->n_au++;
@@ -2197,8 +2222,10 @@ int video_update(Video *v, float dt)
         pump_audio(v); /* (a stream in software has the thread keep its sound filled) */
     }
     /* the clock: the sound that has been played, or the time that has gone when there is no sound */
-    if (v->audio_ok && v->clock_audio && v->a_has_base && !((v->src_eof & 2) && pcm_count(v) == 0))
+    if (v->audio_ok && v->clock_audio && v->a_has_base && !((v->src_eof & 2) && pcm_count(v) == 0)) {
+        __sync_synchronize();
         v->clock = v->a_base + (double)v->played / v->rate;
+    }
     else if (!v->audio_ok || v->idle > 1.0f || (v->started && (v->src_eof & 2))) /* (no sound, none came, or it has all been played: the time goes by itself) */
         v->clock += (v->soft ? dt * v->speed : dt); /* (no sound, or none came in a second: the picture does not wait for it) */
     else

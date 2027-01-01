@@ -323,8 +323,9 @@ static void measure_walk(const char *path, int depth)
     for (int i = 0; i < n && !BG.cancel; i++) {
         if (items[i].is_dir) {
             char child[MAX_PATH_LEN];
-            snprintf(child, sizeof(child), "%s/%s", path, items[i].name);
-            measure_walk(child, depth + 1);
+            int len = snprintf(child, sizeof(child), "%s/%s", path, items[i].name);
+            if (len > 0 && len < (int)sizeof(child))
+                measure_walk(child, depth + 1);
         } else {
             BG.walk_bytes += items[i].size;
             BG.walk_files++;
@@ -415,6 +416,45 @@ static void measure_start(void)
 /* ---------------------------------------------------------------------- */
 /* Safe deletion */
 
+static void clear_readonly(const char *path)
+{
+    SceIoStat st;
+    memset(&st, 0, sizeof(st));
+    if (sceIoGetstat(path, &st) < 0)
+        return;
+    st.st_mode |= 0777;
+    st.st_attr &= ~0x01u; /* FAT read-only bit */
+    sceIoChstat(path, &st,
+#ifdef FIO_CST_MODE
+                FIO_CST_MODE
+#else
+                0x0001
+#endif
+                |
+#ifdef FIO_CST_ATTR
+                FIO_CST_ATTR
+#else
+                0x0002
+#endif
+    );
+}
+
+static int remove_file_retry(const char *path)
+{
+    if (sceIoRemove(path) >= 0)
+        return 1;
+    clear_readonly(path);
+    return sceIoRemove(path) >= 0;
+}
+
+static int remove_dir_retry(const char *path)
+{
+    if (sceIoRmdir(path) >= 0)
+        return 1;
+    clear_readonly(path);
+    return sceIoRmdir(path) >= 0;
+}
+
 static int delete_tree_safe(const char *path, int depth)
 {
     if (depth > MAX_WALK_DEPTH)
@@ -460,14 +500,18 @@ static int delete_tree_safe(const char *path, int depth)
     int ok = 1;
     for (int i = 0; i < n && ok; i++) {
         char child[MAX_PATH_LEN];
-        snprintf(child, sizeof(child), "%s/%s", path, items[i].name);
+        int len = snprintf(child, sizeof(child), "%s/%s", path, items[i].name);
+        if (len <= 0 || len >= (int)sizeof(child)) {
+            ok = 0;
+            break;
+        }
         if (items[i].is_dir)
             ok = delete_tree_safe(child, depth + 1);
-        else if (sceIoRemove(child) < 0)
+        else if (!remove_file_retry(child))
             ok = 0;
     }
     free(items);
-    if (ok && sceIoRmdir(path) < 0)
+    if (ok && !remove_dir_retry(path))
         ok = 0;
     return ok;
 }
@@ -575,22 +619,32 @@ static void scan_savedata_dir(const char *root, u8 storage)
     while (sceIoDread(d, &ent) > 0) {
         if (strcmp(ent.d_name, ".") && strcmp(ent.d_name, "..") &&
             FIO_S_ISDIR(ent.d_stat.st_mode) && valid_folder_name(ent.d_name)) {
+            char full_path[sizeof(((SaveEntry *)0)->path)];
+            int plen = snprintf(full_path, sizeof(full_path), "%s/%s", root, ent.d_name);
+            if (plen <= 0 || plen >= (int)sizeof(full_path)) {
+                memset(&ent, 0, sizeof(ent));
+                continue;
+            }
             SaveEntry *e = add_save_entry();
             if (!e)
                 break;
             snprintf(e->folder, sizeof(e->folder), "%s", ent.d_name);
-            snprintf(e->path, sizeof(e->path), "%s/%s", root, ent.d_name);
+            snprintf(e->path, sizeof(e->path), "%s", full_path);
             e->storage = storage;
             e->mtime = pack_time_dt(&ent.d_stat.sce_st_mtime);
             e->is_protected = is_ark_protected(e->path, e->folder) ? 1 : 0;
 
             char sfo_path[300], icon_path[300];
-            snprintf(sfo_path, sizeof(sfo_path), "%s/PARAM.SFO", e->path);
-            snprintf(icon_path, sizeof(icon_path), "%s/ICON0.PNG", e->path);
+            int sfo_ok = snprintf(sfo_path, sizeof(sfo_path), "%s/PARAM.SFO", e->path);
+            int ico_ok = snprintf(icon_path, sizeof(icon_path), "%s/ICON0.PNG", e->path);
+            if (sfo_ok <= 0 || sfo_ok >= (int)sizeof(sfo_path))
+                sfo_path[0] = 0;
+            if (ico_ok <= 0 || ico_ok >= (int)sizeof(icon_path))
+                icon_path[0] = 0;
 
             SceIoStat st;
             memset(&st, 0, sizeof(st));
-            if (sceIoGetstat(sfo_path, &st) >= 0) {
+            if (sfo_path[0] && sceIoGetstat(sfo_path, &st) >= 0) {
                 u32 mt = pack_time_dt(&st.sce_st_mtime);
                 if (mt)
                     e->mtime = mt;

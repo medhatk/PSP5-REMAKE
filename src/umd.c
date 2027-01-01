@@ -201,8 +201,10 @@ void umd_start(void)
     if (s_lock < 0)
         return;
     s_thread = sceKernelCreateThread("psp5_umd", umd_thread, 0x30, 0x4000, PSP_THREAD_ATTR_USER, NULL);
-    if (s_thread >= 0)
-        sceKernelStartThread(s_thread, 0, NULL);
+    if (s_thread >= 0 && sceKernelStartThread(s_thread, 0, NULL) < 0) {
+        sceKernelDeleteThread(s_thread);
+        s_thread = -1;
+    }
 }
 
 void umd_stop(void)

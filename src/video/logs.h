@@ -19,6 +19,9 @@ typedef enum { LOG_MUSIC, LOG_VIDEO, LOG_PICTURE, LOG_FILES, LOG_FTP, LOG_SYSTEM
 /* once at the start: makes the folder, turns the .run files of an earlier run into entries and starts the thread that writes */
 void logs_init(void);
 
+/* flushes pending log entries and stops the writer thread cleanly (before USB, Files, Launch, or exit) */
+void logs_term(void);
+
 /* a step in memory (no card, no thread, any number of threads): what the entry of a failure shows after it as "steps before it". Short, one line. */
 void logs_note(LogArea a, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 

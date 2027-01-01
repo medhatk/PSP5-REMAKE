@@ -16,6 +16,7 @@
 #include "lang.h"
 #include "look.h"
 #include "popup.h"
+#include "system.h"
 #include "theme.h"
 #include "ui.h"
 
@@ -615,12 +616,15 @@ static void nudge(VideoPlayer *v, int dir)
 
 int videoplay_update(VideoPlayer *v, u32 pressed, u32 held, int lx, int ly, float dt)
 {
+    int confirm_circle = sys_confirm_is_circle();
+    u32 ok_btn = confirm_circle ? PSP_CTRL_CIRCLE : PSP_CTRL_CROSS;
+    u32 back_btn = confirm_circle ? PSP_CTRL_CROSS : PSP_CTRL_CIRCLE;
     /* Do not let the decoder recycle its front buffer until gfx_end() has finished the list. */
     if (!gfx_video_frame_update_ready())
         return 0;
-    if (v->busy) { /* the thread is opening or starting a video: the wheel turns, ○ leaves, nothing else is touched */
+    if (v->busy) { /* the thread is opening or starting a video: the wheel turns, back leaves, nothing else is touched */
         v->time += dt;
-        return (pressed & PSP_CTRL_CIRCLE) || v->woke ? 1 : 0;
+        return (pressed & back_btn) || v->woke ? 1 : 0;
     }
     if (v->woke) /* (the PSP slept: see videoplay_sleep) */
         return 1;
@@ -638,7 +642,7 @@ int videoplay_update(VideoPlayer *v, u32 pressed, u32 held, int lx, int ly, floa
     v->ask_anim += ((v->ask ? 1.0f : 0.0f) - v->ask_anim) * fminf(1, dt * 12);
     if (pressed)
         v->overlay = OVERLAY_SHOW;
-    if (pressed & PSP_CTRL_CIRCLE)
+    if (pressed & back_btn)
         return 1;
     if (pressed & PSP_CTRL_LTRIGGER) {
         go(v, -1);
@@ -652,7 +656,7 @@ int videoplay_update(VideoPlayer *v, u32 pressed, u32 held, int lx, int ly, floa
     if (v->ask) { /* the question: continue where it was left, or from the beginning */
         if (pressed & (PSP_CTRL_UP | PSP_CTRL_DOWN))
             v->ask_sel = !v->ask_sel;
-        if (pressed & PSP_CTRL_CROSS) {
+        if (pressed & ok_btn) {
             if (v->ask_sel == 1)
                 videomem_forget(current_name(v), v->len_s); /* from the beginning: the memory of the place is gone */
             v->ask = 0;
@@ -660,7 +664,7 @@ int videoplay_update(VideoPlayer *v, u32 pressed, u32 held, int lx, int ly, floa
         }
         return 0;
     }
-    if (pressed & PSP_CTRL_CROSS) {
+    if (pressed & ok_btn) {
         if (v->ended) { /* played to the end: ✕ plays it again */
             v->ended = 0;
             v->paused = 0;
@@ -821,7 +825,9 @@ static void draw_overlay(const VideoPlayer *v, float a)
         u32 fg = RGBA(228, 230, 236, (int)(230 * a));
         u32 plate = RGBA(236, 236, 240, (int)(245 * a));
 
-        theme_button(th, hx + 6.0f, hy, 6.0f, BTN_CROSS, 1, plate, dark);
+        int ok_icon = sys_confirm_is_circle() ? BTN_CIRCLE : BTN_CROSS;
+        int back_icon = sys_confirm_is_circle() ? BTN_CROSS : BTN_CIRCLE;
+        theme_button(th, hx + 6.0f, hy, 6.0f, ok_icon, 1, plate, dark);
         text_draw(hx + 16.0f, hy + 4.0f, 0.52f, 0, fg, ALIGN_LEFT, play_lbl);
         hx += 16.0f + pw + gap;
 
@@ -832,7 +838,7 @@ static void draw_overlay(const VideoPlayer *v, float a)
         text_draw(hx + 18.0f, hy + 4.0f, 0.52f, 0, fg, ALIGN_LEFT, seek_lbl);
         hx += 18.0f + sw + gap;
 
-        theme_button(th, hx + 6.0f, hy, 6.0f, BTN_CIRCLE, 1, plate, dark);
+        theme_button(th, hx + 6.0f, hy, 6.0f, back_icon, 1, plate, dark);
         text_draw(hx + 16.0f, hy + 4.0f, 0.52f, 0, fg, ALIGN_LEFT, back_lbl);
     }
 }

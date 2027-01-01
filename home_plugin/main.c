@@ -44,7 +44,7 @@ extern int sceKernelInitKeyConfig(void);
 #define NID_IMPOSE_GET_LANG      0x24FD7BCFu
 #define NID_SCTRL_GET_INIT_PARAM 0xFCE44FB8u
 
-#define MAX_PAUSED_THREADS  128
+#define MAX_PAUSED_THREADS  256
 #define BRIGHT_MAX_STD      3
 #define VOL_MAX             30
 #define VOL_POLL_TICKS      3  /* poll hardware volume every 3 frames (~50 ms) */
@@ -76,7 +76,8 @@ static int s_paused_count;
 static char s_cached_title[64];
 static char s_cached_id[20];
 static int s_game_info_loaded;
-static unsigned char s_sfo_buf[2048];
+static unsigned char s_sfo_buf[4096];
+static SceUID s_all_thids[MAX_PAUSED_THREADS];
 
 static HomeMenuState s_menu;
 
@@ -193,16 +194,20 @@ static int sfo_find_str(const unsigned char *sfo, u32 sfo_size, const char *key,
     u32 key_tbl  = read_le32(sfo + 8);
     u32 data_tbl = read_le32(sfo + 12);
     u32 count    = read_le32(sfo + 16);
-    if (count > 64 || 20u + count * 16u > sfo_size)
+    if (count > 64 || 20u + count * 16u > sfo_size ||
+        key_tbl >= sfo_size || data_tbl >= sfo_size)
         return 0;
 
     u32 klen = (u32)strlen(key);
     for (u32 i = 0; i < count; i++) {
         const unsigned char *ent = sfo + 20u + i * 16u;
-        u32 koff = key_tbl + read_le16(ent + 0);
-        u32 len  = read_le32(ent + 4);
-        u32 doff = data_tbl + read_le32(ent + 12);
-        if (koff >= sfo_size || klen >= sfo_size - koff)
+        u32 rel_k = read_le16(ent + 0);
+        u32 len   = read_le32(ent + 4);
+        u32 rel_d = read_le32(ent + 12);
+        if (rel_k >= sfo_size - key_tbl)
+            continue;
+        u32 koff = key_tbl + rel_k;
+        if (klen >= sfo_size - koff)
             continue;
         int match = 1;
         for (u32 k = 0; k < klen; k++) {
@@ -213,8 +218,9 @@ static int sfo_find_str(const unsigned char *sfo, u32 sfo_size, const char *key,
         }
         if (!match || sfo[koff + klen] != 0)
             continue;
-        if (doff >= sfo_size)
+        if (rel_d >= sfo_size - data_tbl)
             return 0;
+        u32 doff = data_tbl + rel_d;
         if (len > sfo_size - doff)
             len = sfo_size - doff;
         if (len >= (u32)out_sz)
@@ -371,6 +377,20 @@ static void set_home_popup(int enabled)
         s_set_popup(enabled);
 }
 
+static int starts_with_ci(const char *s, const char *prefix)
+{
+    if (!s || !prefix)
+        return 0;
+    while (*prefix) {
+        char a = *s++, b = *prefix++;
+        if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+        if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+        if (a != b)
+            return 0;
+    }
+    return 1;
+}
+
 /* Fast boot-path check safe to call directly inside module_start (before spawning any thread). */
 static int should_skip_init_path(void)
 {
@@ -379,16 +399,20 @@ static int should_skip_init_path(void)
 
     const char *init_file = sceKernelInitFileName();
     if (init_file && init_file[0]) {
+        /* UMD / ISO / CSO / ZSO games boot from disc0: — never skip them on substring matches. */
+        if (starts_with_ci(init_file, "disc0:"))
+            return 0;
         if (contains_ci(init_file, "/PSP5/") ||
             contains_ci(init_file, "/PSP5_") ||
-            contains_ci(init_file, "PSP5_REMAKE") ||
-            contains_ci(init_file, "VBOOT") ||
-            contains_ci(init_file, "RECOVERY") ||
-            contains_ci(init_file, "ARK_01234") ||
-            contains_ci(init_file, "ARK_LOADER") ||
-            contains_ci(init_file, "CHRONOSWITCH") ||
-            contains_ci(init_file, "CIPL") ||
-            contains_ci(init_file, "INFINITY"))
+            contains_ci(init_file, "/PSP5_REMAKE/") ||
+            contains_ci(init_file, "/VBOOT.PBP") ||
+            contains_ci(init_file, "/RECOVERY/") ||
+            contains_ci(init_file, "/ARK_01234/") ||
+            contains_ci(init_file, "/ARK_LOADER/") ||
+            contains_ci(init_file, "/CHRONOSWITCH") ||
+            contains_ci(init_file, "/CIPL_FLASHER/") ||
+            contains_ci(init_file, "/CIPL/") ||
+            contains_ci(init_file, "/INFINITY/"))
             return 1;
     }
     return 0;
@@ -504,16 +528,15 @@ static void load_game_info_once(void)
 /* Suspend only active user-mode threads and record them so resume is exact. */
 static void pause_user_threads(void)
 {
-    SceUID all_ids[MAX_PAUSED_THREADS];
     int count = 0;
     SceUID self = sceKernelGetThreadId();
     s_paused_count = 0;
 
-    if (sceKernelGetThreadmanIdList(SCE_KERNEL_TMID_Thread, all_ids, MAX_PAUSED_THREADS, &count) < 0)
+    if (sceKernelGetThreadmanIdList(SCE_KERNEL_TMID_Thread, s_all_thids, MAX_PAUSED_THREADS, &count) < 0)
         return;
 
     for (int i = 0; i < count && s_paused_count < MAX_PAUSED_THREADS; i++) {
-        SceUID th = all_ids[i];
+        SceUID th = s_all_thids[i];
         if (th == self)
             continue;
         SceKernelThreadInfo info;
@@ -631,17 +654,35 @@ static void run_home_menu(void)
     }
 
     uintptr_t addr = (uintptr_t)topaddr;
-    if (addr < 0x04000000u) {
+    u32 bpp = (pixfmt == HOME_FMT_8888) ? 4u : 2u;
+    u32 fb_bytes = (u32)bufwidth * (u32)HOME_FB_H * bpp;
+    int is_ram = 0;
+    int valid_fb = 0;
+    if (addr >= 0x04000000u && addr < 0x04200000u && fb_bytes <= 0x04200000u - addr) {
+        sceKernelDcacheWritebackInvalidateRange((void *)addr, fb_bytes);
+        addr |= 0x40000000u; /* uncached VRAM mirror */
+        valid_fb = 1;
+    } else if (addr >= 0x44000000u && addr < 0x44200000u && fb_bytes <= 0x44200000u - addr) {
+        valid_fb = 1;
+    } else {
+#ifdef __PSP__
+        uintptr_t phys = addr & ~0x40000000u;
+        if (phys >= 0x08800000u && phys < 0x0C000000u && fb_bytes <= 0x0C000000u - phys) {
+            is_ram = 1;
+            valid_fb = 1;
+        }
+#else
+        if (addr >= 0x04000000u) {
+            is_ram = 1;
+            valid_fb = 1;
+        }
+#endif
+    }
+    if (!valid_fb) {
         if (did_pause_mute)
             impose_set(PSP_IMPOSE_MUTE, 0);
         resume_user_threads();
         return;
-    }
-    int is_ram = 0;
-    if (addr >= 0x04000000u && addr < 0x04200000u) {
-        addr |= 0x40000000u; /* uncached VRAM mirror */
-    } else if (addr < 0x44000000u || addr >= 0x44200000u) {
-        is_ram = 1;
     }
 
     HomeFb fb;
@@ -654,9 +695,10 @@ static void run_home_menu(void)
     /* Query live brightness, volume, clock, battery */
     int br = impose_get(PSP_IMPOSE_BACKLIGHT_BRIGHTNESS);
     if (br >= 0 && br <= 100) {
+        int hw_max = (scePowerIsPowerOnline() > 0) ? BRIGHT_MAX_STD : (BRIGHT_MAX_STD - 1);
         s_menu.has_brightness = 1;
         s_menu.brightness = br;
-        s_menu.brightness_max = (br > BRIGHT_MAX_STD) ? br : BRIGHT_MAX_STD;
+        s_menu.brightness_max = (br > hw_max) ? br : hw_max;
     }
 
     int last_hw_vol = -1;
@@ -760,10 +802,13 @@ static void run_home_menu(void)
                 if (nb < 0) nb = 0;
                 if (nb > s_menu.brightness_max) nb = s_menu.brightness_max;
                 if (nb != s_menu.brightness) {
+                    int prev_br = s_menu.brightness;
                     impose_set(PSP_IMPOSE_BACKLIGHT_BRIGHTNESS, nb);
                     int actual = impose_get(PSP_IMPOSE_BACKLIGHT_BRIGHTNESS);
                     s_menu.brightness = (actual >= 0 && actual <= 100) ? actual : nb;
-                    if (s_menu.brightness > s_menu.brightness_max)
+                    if (delta > 0 && s_menu.brightness <= prev_br)
+                        s_menu.brightness_max = s_menu.brightness;
+                    else if (s_menu.brightness > s_menu.brightness_max)
                         s_menu.brightness_max = s_menu.brightness;
                     dirty = 1;
                 }
@@ -841,8 +886,14 @@ static void run_home_menu(void)
             read_battery_status(&s_menu);
             if (s_menu.has_brightness) {
                 int cur_br = impose_get(PSP_IMPOSE_BACKLIGHT_BRIGHTNESS);
+                int hw_max = (scePowerIsPowerOnline() > 0) ? BRIGHT_MAX_STD : (BRIGHT_MAX_STD - 1);
                 if (cur_br >= 0 && cur_br <= 100)
                     s_menu.brightness = cur_br;
+                int want_max = (s_menu.brightness > hw_max) ? s_menu.brightness : hw_max;
+                if (want_max != s_menu.brightness_max) {
+                    s_menu.brightness_max = want_max;
+                    dirty = 1;
+                }
             }
 
             if (old_h != s_menu.hour || old_m != s_menu.minute ||
@@ -985,8 +1036,10 @@ int module_start(SceSize args, void *argp)
 
     s_running = 1;
     s_main_thid = sceKernelCreateThread("psp5_home_thr", main_thread, 0x18, 0x2000, 0, NULL);
-    if (s_main_thid >= 0)
-        sceKernelStartThread(s_main_thid, 0, NULL);
+    if (s_main_thid >= 0 && sceKernelStartThread(s_main_thid, 0, NULL) < 0) {
+        sceKernelDeleteThread(s_main_thid);
+        s_main_thid = -1;
+    }
 
     return 0;
 }
@@ -997,11 +1050,15 @@ int module_stop(SceSize args, void *argp)
     (void)argp;
     s_running = 0;
     if (s_main_thid >= 0) {
-        SceUInt timeout = 500000;
-        sceKernelWaitThreadEnd(s_main_thid, &timeout);
-        sceKernelDeleteThread(s_main_thid);
+        SceUInt timeout = 1500000;
+        if (sceKernelWaitThreadEnd(s_main_thid, &timeout) < 0)
+            sceKernelTerminateDeleteThread(s_main_thid);
+        else
+            sceKernelDeleteThread(s_main_thid);
         s_main_thid = -1;
     }
+    if (s_paused_count > 0)
+        resume_user_threads();
     u32 k1 = pspSdkSetK1(0);
     set_home_popup(1);
     pspSdkSetK1(k1);

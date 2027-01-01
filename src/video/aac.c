@@ -137,11 +137,18 @@ static int huff_get(const Huff *h, Bits *b)
     return 0;
 }
 
-static void fft_init(Fft *f, int n)
+static int fft_init(Fft *f, int n)
 {
     f->n = n;
     f->tw = malloc(sizeof(float) * (size_t)(3 * n / 2 + 2)); /* w_n^k for k = 0 .. 3n/4 (the radix-4 passes use the cube of the twiddle factor) */
     f->rev = malloc(sizeof(unsigned short) * (size_t)n);
+    if (!f->tw || !f->rev) {
+        free(f->tw);
+        free(f->rev);
+        f->tw = NULL;
+        f->rev = NULL;
+        return 0;
+    }
     for (int k = 0; k <= 3 * n / 4; k++) {
         f->tw[2 * k] = (float)cos(2.0 * M_PI * k / n);
         f->tw[2 * k + 1] = (float)-sin(2.0 * M_PI * k / n);
@@ -156,6 +163,7 @@ static void fft_init(Fft *f, int n)
                 r |= 1 << (bits - 1 - b);
         f->rev[i] = (unsigned short)r;
     }
+    return 1;
 }
 
 /* complex FFT in place; z holds n pairs (re, im) in bit reversed order (imdct() writes them so); the first two stages (twiddle factors 1 and -i) are done together */
@@ -228,9 +236,11 @@ static double bessel_i0(double x)
 }
 
 /* the Kaiser-Bessel derived window: the rising half of a window of 2*m samples */
-static void kbd_window(float *w, int m, double alpha)
+static int kbd_window(float *w, int m, double alpha)
 {
     double *k = malloc(sizeof(double) * (size_t)(m + 1));
+    if (!k)
+        return 0;
     double sum = 0;
     for (int n = 0; n <= m; n++) {
         double t = ((double)n - m / 2.0) / (m / 2.0);
@@ -243,12 +253,13 @@ static void kbd_window(float *w, int m, double alpha)
         w[n] = (float)sqrt(acc / sum);
     }
     free(k);
+    return 1;
 }
 
-static void tables_init(void)
+static int tables_init(void)
 {
     if (g_ready)
-        return;
+        return 1;
     static const unsigned char *LEN[12] = { aac_sp1_len, aac_sp2_len, aac_sp3_len, aac_sp4_len, aac_sp5_len, aac_sp6_len, aac_sp7_len, aac_sp8_len, aac_sp9_len, aac_sp10_len, aac_sp11_len, aac_scf_len };
     static const unsigned *CODE[12] = { aac_sp1_code, aac_sp2_code, aac_sp3_code, aac_sp4_code, aac_sp5_code, aac_sp6_code, aac_sp7_code, aac_sp8_code, aac_sp9_code, aac_sp10_code, aac_sp11_code, aac_scf_code };
     static const int N[12] = { 81, 81, 81, 81, 81, 81, 64, 64, 169, 169, 289, 121 };
@@ -261,10 +272,9 @@ static void tables_init(void)
     }
     for (int n = 0; n < 128; n++)
         g_win_short[0][n] = (float)sin(M_PI * (n + 0.5) / 256.0);
-    kbd_window(g_win_long[1], 1024, 4.0);
-    kbd_window(g_win_short[1], 128, 6.0);
-    fft_init(&g_fft[0], 512);
-    fft_init(&g_fft[1], 64);
+    if (!kbd_window(g_win_long[1], 1024, 4.0) || !kbd_window(g_win_short[1], 128, 6.0) ||
+        !fft_init(&g_fft[0], 512) || !fft_init(&g_fft[1], 64))
+        return 0;
     for (int s = 0; s < 2; s++) {
         int m = s ? 128 : 1024;
         for (int j = 0; j < m / 2; j++) {
@@ -273,6 +283,7 @@ static void tables_init(void)
         }
     }
     g_ready = 1;
+    return 1;
 }
 
 /* the sampling frequencies of the config, and the scale factor band tables that belong to them */
@@ -386,7 +397,8 @@ AacDec *aac_new(const unsigned char *cfg, int cfg_len, int *rate, int *channels)
         return NULL; /* low complexity, channel configurations 1 to 7 (0 = a layout in the stream: no) */
     if (getb(&b, 1)) /* frameLengthFlag: 960-sample frames */
         return NULL;
-    tables_init();
+    if (!tables_init())
+        return NULL;
     int n_ch = CFG[chans].n_ch;
     AacDec *d = calloc(1, sizeof(*d) + (size_t)(n_ch - 1) * sizeof(Hist));
     if (!d)

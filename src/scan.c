@@ -58,8 +58,15 @@ static Entry *add_entry(EntryList *list)
 
 static u32 pack_time(const ScePspDateTime *t)
 {
-    return ((t->year - 1980) << 26) | (t->month << 22) | (t->day << 17) |
-           (t->hour << 12) | (t->minute << 6) | t->second;
+    if (!t || t->year < 1980 || t->year > 2043)
+        return 0;
+    return ((u32)(t->year - 1980) << 26) | ((u32)(t->month & 0xF) << 22) | ((u32)(t->day & 0x1F) << 17) |
+           ((u32)(t->hour & 0x1F) << 12) | ((u32)(t->minute & 0x3F) << 6) | (u32)(t->second & 0x3F);
+}
+
+static u32 pbp_span(u32 a, u32 b, u32 file_size)
+{
+    return (b > a && b <= file_size) ? (b - a) : 0;
 }
 
 /* Finns filen oförändrad i cachen? Kopierar i så fall posten. sort_time läses alltid
@@ -248,7 +255,7 @@ static int add_eboot(ScanState *s, const char *path, const char *folder, u32 fol
     e->sort_time = folder_time;
     strncpy(e->category, cat, sizeof(e->category) - 1);
 
-    u32 sfo_size = h.icon0_offset - h.param_offset;
+    u32 sfo_size = pbp_span(h.param_offset, h.icon0_offset, size);
     if (sfo_size > 0 && sfo_size <= MAX_SFO_SIZE) {
         u8 *sfo = malloc(sfo_size);
         if (sfo) {
@@ -266,22 +273,25 @@ static int add_eboot(ScanState *s, const char *path, const char *folder, u32 fol
         }
     }
 
-    e->icon_size = h.icon1_offset - h.icon0_offset;
+    e->icon_size = pbp_span(h.icon0_offset, h.icon1_offset, size);
     e->icon_offset = e->icon_size ? h.icon0_offset : 0;
-    e->pic_size = h.snd0_offset - h.pic1_offset;
+    e->pic_size = pbp_span(h.pic1_offset, h.snd0_offset, size);
     e->pic_offset = e->pic_size ? h.pic1_offset : 0;
-    e->vid_size = h.pic0_offset - h.icon1_offset;
+    e->vid_size = pbp_span(h.icon1_offset, h.pic0_offset, size);
     e->vid_offset = e->vid_size ? h.icon1_offset : 0;
-    e->pic0_size = h.pic1_offset - h.pic0_offset;
+    e->pic0_size = pbp_span(h.pic0_offset, h.pic1_offset, size);
     e->pic0_offset = e->pic0_size ? h.pic0_offset : 0;
-    e->snd_size = h.psp_offset - h.snd0_offset;
+    e->snd_size = pbp_span(h.snd0_offset, h.psp_offset, size);
     e->snd_offset = e->snd_size ? h.snd0_offset : 0;
     sceIoClose(fd);
 
     SceUID pf = has_pboot ? sceIoOpen(pboot, PSP_O_RDONLY, 0) : -1;
     if (pf >= 0) {
-        if (sceIoRead(pf, &h, sizeof(h)) == sizeof(h) && h.magic == PBP_MAGIC) {
-            u32 ps = h.icon0_offset - h.param_offset;
+        SceIoStat pst;
+        u32 psize = (sceIoGetstat(pboot, &pst) >= 0 && pst.st_size > 0 && pst.st_size <= 0xFFFFFFFFLL)
+                    ? (u32)pst.st_size : 0;
+        if (psize >= sizeof(h) && sceIoRead(pf, &h, sizeof(h)) == sizeof(h) && h.magic == PBP_MAGIC) {
+            u32 ps = pbp_span(h.param_offset, h.icon0_offset, psize);
             u8 *sfo = ps > 0 && ps <= MAX_SFO_SIZE ? malloc(ps) : NULL;
             if (sfo) {
                 sceIoLseek32(pf, h.param_offset, PSP_SEEK_SET);
@@ -289,17 +299,18 @@ static int add_eboot(ScanState *s, const char *path, const char *folder, u32 fol
                     read_title(e, sfo, ps); /* bara titeln: typ och spel-ID kommer från EBOOT.PBP */
                 free(sfo);
             }
-            if (h.icon1_offset > h.icon0_offset) { /* har PBOOT en ikon gäller alla dess bilder */
+            u32 picon = pbp_span(h.icon0_offset, h.icon1_offset, psize);
+            if (picon > 0) { /* har PBOOT en ikon gäller alla dess bilder */
                 e->art_pboot = 1;
                 e->icon_offset = h.icon0_offset;
-                e->icon_size = h.icon1_offset - h.icon0_offset;
-                e->vid_size = h.pic0_offset - h.icon1_offset;
+                e->icon_size = picon;
+                e->vid_size = pbp_span(h.icon1_offset, h.pic0_offset, psize);
                 e->vid_offset = e->vid_size ? h.icon1_offset : 0;
-                e->pic0_size = h.pic1_offset - h.pic0_offset;
+                e->pic0_size = pbp_span(h.pic0_offset, h.pic1_offset, psize);
                 e->pic0_offset = e->pic0_size ? h.pic0_offset : 0;
-                e->pic_size = h.snd0_offset - h.pic1_offset;
+                e->pic_size = pbp_span(h.pic1_offset, h.snd0_offset, psize);
                 e->pic_offset = e->pic_size ? h.pic1_offset : 0;
-                e->snd_size = h.psp_offset - h.snd0_offset;
+                e->snd_size = pbp_span(h.snd0_offset, h.psp_offset, psize);
                 e->snd_offset = e->snd_size ? h.snd0_offset : 0;
             }
         }
@@ -341,10 +352,21 @@ static void load_cache(EntryList *cached, const char *file)
         return;
     CacheHeader h;
     if (sceIoRead(fd, &h, sizeof(h)) == sizeof(h) && h.magic == CACHE_MAGIC &&
-        h.entry_size == sizeof(Entry) && h.count < 10000) {
+        h.entry_size == sizeof(Entry) && h.count > 0 && h.count < 10000) {
         cached->items = malloc(h.count * sizeof(Entry));
-        if (cached->items && sceIoRead(fd, cached->items, h.count * sizeof(Entry)) == (int)(h.count * sizeof(Entry)))
+        if (cached->items && sceIoRead(fd, cached->items, h.count * sizeof(Entry)) == (int)(h.count * sizeof(Entry))) {
             cached->count = cached->capacity = h.count;
+            for (int i = 0; i < cached->count; i++) {
+                Entry *ce = &cached->items[i];
+                ce->path[sizeof(ce->path) - 1] = 0;
+                ce->title[sizeof(ce->title) - 1] = 0;
+                ce->game_id[sizeof(ce->game_id) - 1] = 0;
+                ce->category[sizeof(ce->category) - 1] = 0;
+            }
+        } else {
+            free(cached->items);
+            cached->items = NULL;
+        }
     }
     sceIoClose(fd);
 }
@@ -487,11 +509,18 @@ static void clear_readonly(const char *path)
     if (sceIoGetstat(path, &st) < 0)
         return;
     st.st_mode |= 0777;
+    st.st_attr &= ~0x01u; /* FAT read-only bit */
     sceIoChstat(path, &st,
 #ifdef FIO_CST_MODE
                 FIO_CST_MODE
 #else
                 0x0001
+#endif
+                |
+#ifdef FIO_CST_ATTR
+                FIO_CST_ATTR
+#else
+                0x0002
 #endif
     );
 }

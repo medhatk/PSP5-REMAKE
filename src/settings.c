@@ -4,6 +4,7 @@
  * och en tunn ljus ram runt det valda. All grafik ritas här. */
 #include <pspkernel.h>
 #include <pspctrl.h>
+#include <psppower.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -103,9 +104,9 @@ static const char *const OPT_DATEFMT[] = { "YYYY.MM.DD", "MM.DD.YYYY", "DD.MM.YY
 /* Bakgrundsbilder att välja bland: bilderna i PICTURE (som XMB:s Foto), en nivå undermappar.
  * Val 0 = ingen (temats bakgrund). Läses när inställningarna öppnas. */
 #define MAX_WALLS 48
-static char s_wall_path[MAX_WALLS][sizeof(g_wallpaper)];
-static char s_wall_name[MAX_WALLS][26];
-static const char *OPT_WALL[MAX_WALLS + 1];
+static char s_wall_path[MAX_WALLS + 1][sizeof(g_wallpaper)];
+static char s_wall_name[MAX_WALLS + 1][26];
+static const char *OPT_WALL[MAX_WALLS + 2];
 static int s_nwall;
 static unsigned char s_wall_sel;
 
@@ -171,7 +172,7 @@ static void build_options(void)
 
 static void add_wall(const char *path)
 {
-    if (s_nwall >= MAX_WALLS)
+    if (s_nwall >= MAX_WALLS + 1)
         return;
     snprintf(s_wall_path[s_nwall], sizeof(s_wall_path[0]), "%s", path);
     const char *name = strrchr(path, '/');
@@ -195,7 +196,7 @@ static void load_walls(void)
     for (int i = 0; i < s_nwall; i++)
         if (!strcmp(s_wall_path[i], g_wallpaper))
             s_wall_sel = i + 1;
-    if (!s_wall_sel && g_wallpaper[0] && s_nwall < MAX_WALLS) { /* vald bild utanför listan: behåll den */
+    if (!s_wall_sel && g_wallpaper[0]) { /* vald bild utanför listan: behåll den alltid i reservplatsen */
         add_wall(g_wallpaper);
         s_wall_sel = s_nwall;
     }
@@ -292,10 +293,11 @@ static Item *s_br_item;
 
 static void br_build(int now)
 {
+    int max_lv = scePowerIsPowerOnline() > 0 ? BRIGHT_LEVELS : (BRIGHT_LEVELS - 1);
     int n = 0;
-    for (int i = 0; i < BRIGHT_LEVELS; i++)
+    for (int i = 0; i < max_lv; i++)
         s_br_levels[n++] = i;
-    if (now >= BRIGHT_LEVELS)
+    if (now >= max_lv)
         s_br_levels[n++] = now;
     s_br_n = n;
     for (int i = 0; i < n; i++) {
@@ -312,8 +314,12 @@ static void br_build(int now)
 
 static void set_brightness(int idx)
 {
-    int now = sys_set_brightness(s_br_levels[idx]);
-    br_build(now >= 0 && now <= BRIGHT_MAX ? now : s_br_levels[s_bright]);
+    int prev = (s_bright < s_br_n) ? s_br_levels[s_bright] : 0;
+    int want = s_br_levels[idx];
+    int now = sys_set_brightness(want);
+    if (want > prev && now >= 0 && now == prev)
+        now = sys_set_brightness(0); /* maxnivå avvisad på batteri -> gå runt till nivå 1 */
+    br_build(now >= 0 && now <= BRIGHT_MAX ? now : prev);
 }
 
 static void set_volume(int level)
@@ -702,7 +708,7 @@ static void flush_dirty(void)
         if (g_ingame_home)
             homeplugin_write_cfg();
     }
-    if (S.cfw_dirty) {
+    if (S.cfw_dirty && sys_has_ark()) {
         char path[200];
         snprintf(path, sizeof(path), "%sSETTINGS.TXT", sys_ark_dir());
         arkcfg_save(path);

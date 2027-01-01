@@ -6,6 +6,7 @@
 int scePowerIsBatteryExist(void);
 int scePowerGetBatteryLifePercent(void);
 int scePowerIsBatteryCharging(void);
+int scePowerIsPowerOnline(void);
 int scePowerGetBatteryLifeTime(void);
 int scePowerTick(int type);
 

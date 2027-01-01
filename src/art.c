@@ -4,6 +4,7 @@
  *   2. cache/<hash>.ico|.bg     (tidigare bearbetade)
  *   3. ICON0/PIC1 ur spelet (eller UMD-skivan) → bearbetas → sparas i cache/ */
 #include <pspkernel.h>
+#include <malloc.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -81,7 +82,7 @@ void *art_read_part(const Entry *e, u32 offset, u32 size, const char *umd_name, 
 {
     if (!size || size > max_size)
         return NULL;
-    void *buf = malloc(size);
+    void *buf = memalign(64, (size_t)((size + 63u) & ~63u));
     if (!buf)
         return NULL;
 

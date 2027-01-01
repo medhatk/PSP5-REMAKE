@@ -18,7 +18,7 @@
 static void (*s_log)(const char *, unsigned, unsigned, unsigned, unsigned);
 void hwavc_log(void (*fn)(const char *, unsigned, unsigned, unsigned, unsigned)) { s_log = fn; }
 int hwlib_up(void) { return 0; }
-void hwlib_down(void) {}
+int hwlib_down(void) { return 1; }
 int hwlib_is_up(void) { return 1; }
 
 struct HwAvc {
@@ -98,8 +98,9 @@ static void emit(HwAvc *h, int k, void *dst)
     (void)k;
 }
 
-int hwavc_decode(HwAvc *h, void *sample, int size, int mode, void *rgb[HWAVC_PICS], int *pics, int *w, int *h_out, unsigned *err)
+int hwavc_decode(HwAvc *h, void *sample, int size, int mode, void *rgb[HWAVC_PICS], int max_h, int *pics, int *w, int *h_out, unsigned *err)
 {
+    (void)max_h;
     *pics = 0;
     *err = 0;
     h->calls++;

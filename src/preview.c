@@ -127,9 +127,13 @@ static int audio_thread(SceSize args, void *argp)
         return 0;
     sceAtracSetLoopNum(id, -1); /* filer med loop-punkt spelas om och om igen, som i XMB */
     int max = 0;
+    u32 ch_num = 2;
+    if (sceAtracGetChannel(id, &ch_num) < 0 || (ch_num != 1 && ch_num != 2))
+        ch_num = 2;
+    int fmt = (ch_num == 1) ? PSP_AUDIO_FORMAT_MONO : PSP_AUDIO_FORMAT_STEREO;
     int ch = sceAtracGetMaxSample(id, &max) >= 0 && max > 0 && max <= MAX_SAMPLES
-             ? sceAudioChReserve(PSP_AUDIO_NEXT_CHANNEL, max, PSP_AUDIO_FORMAT_STEREO) : -1;
-    preview_trace("audio: max %d, kanal %d", max, ch);
+             ? sceAudioChReserve(PSP_AUDIO_NEXT_CHANNEL, max, fmt) : -1;
+    preview_trace("audio: max %d, ch %u, kanal %d", max, (unsigned)ch_num, ch);
     int b = 0, vol = 0;
     int blocks = 0;
     while (ch >= 0 && !s_stop) {
@@ -145,7 +149,7 @@ static int audio_thread(SceSize args, void *argp)
         if (r < 0)
             break;
         if (n < max)
-            memset(out[b] + n * 2, 0, (max - n) * 4);
+            memset(out[b] + n * (int)ch_num, 0, (size_t)(max - n) * (size_t)ch_num * 2u);
         vol = vol + VOLUME / 20 < VOLUME ? vol + VOLUME / 20 : VOLUME; /* tonas in */
         sceAudioOutputBlocking(ch, vol, out[b]);
         b ^= 1;
@@ -217,8 +221,10 @@ static int play_video_once(int w, int h)
                     if (frames < 3)
                         preview_trace("video: GetAvcAu = %08X (fyllt %d)", ga, avail);
                     if (ga < 0) {
-                        if (s_vid_pos >= s_vid_end && ++fails > 2)
-                            break; /* slut */
+                        if (s_vid_end <= s_vid_pos || s_vid_end - s_vid_pos < PACKET) {
+                            if (++fails > 2)
+                                break; /* slut */
+                        }
                         sceKernelDelayThread(5000);
                         continue;
                     }
@@ -463,17 +469,14 @@ static void stop_players(void)
     s_stop = 0;
 }
 
-/* Läser en fil ur spelet till 64-byte-justerat minne, utskrivet ur cachen: avkodarna
- * (mediaprocessorn) läser direkt ur minnet, förbi processorns cache. */
+/* Läser en fil ur spelet direkt till 64-byte-justerat minne (art_read_part använder memalign(64,...)),
+ * utskrivet ur cachen: ingen dubbelkopiering som slår i RAM-taket på PSP-1000. */
 static u8 *read_media(const Entry *e, u32 offset, u32 size, const char *umd_name)
 {
-    u8 *raw = art_read_part(e, offset, size, umd_name, MAX_MEDIA);
-    u8 *buf = raw ? memalign(64, (size + 63) & ~63) : NULL;
-    if (buf) {
-        memcpy(buf, raw, size);
+    u32 limit = sys_is_psp1000() ? (2u * 1024u * 1024u) : (u32)MAX_MEDIA;
+    u8 *buf = art_read_part(e, offset, size, umd_name, limit);
+    if (buf)
         sceKernelDcacheWritebackRange(buf, size);
-    }
-    free(raw);
     return buf;
 }
 
@@ -601,8 +604,13 @@ void preview_want(const Entry *e, int list_index)
 void preview_pause(int paused)
 {
     s_paused = paused;
-    if (paused)
+    if (paused) {
         preview_want_ex(NULL, -1, 0);
+        /* Vänta kort så aktiva spelartrådar hinner stanna innan viloläge. */
+        for (int i = 0; i < 50 && s_thread >= 0 && (s_frame_for >= 0 || s_video >= 0 || s_audio >= 0); i++)
+            sceKernelDelayThread(10 * 1000);
+        flush_retired_main();
+    }
 }
 
 Texture *preview_frame(int list_index)

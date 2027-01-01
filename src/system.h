@@ -47,10 +47,14 @@ void sys_recovery(void);
  * 1 = det går (ARK finns). En vakthund lämnar tillbaka HOME till systemet om menyn
  * slutar läsa knapparna i tre sekunder. */
 int sys_home_init(void);
+/* 1 om HOME-krok i kärnläge är aktiv (sys_home_init lyckades), annars 0. */
+int sys_home_available(void);
 /* PSP_CTRL_HOME om HOME hålls in, annars 0. Anropas varje bildruta i menyn. */
 u32 sys_home_buttons(void);
 /* Systemets HOME-dialog på igen – före spelstart, avslut och viloläge. */
 void sys_home_release(void);
+/* Pausa (1) eller återuppta (0) HOME-kroken under viloläge så den inte tas tillbaka före suspend. */
+void sys_home_suspend(int suspended);
 /* PSP Go display slider state: 1 = closed, 0 = open or unsupported model (non-Go / no ARK). */
 int sys_slider_closed(void);
 /* Släcker (0) eller tänder (1) skärmen. 0 = går inte (ingen ARK). */

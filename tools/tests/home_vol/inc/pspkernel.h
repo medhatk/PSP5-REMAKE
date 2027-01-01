@@ -49,5 +49,6 @@ SceUID sceKernelCreateThread(const char *name, SceKernelThreadEntry entry, int p
 int    sceKernelStartThread(SceUID thid, SceSize arglen, void *argp);
 int    sceKernelWaitThreadEnd(SceUID thid, SceUInt *timeout);
 int    sceKernelDeleteThread(SceUID thid);
+int    sceKernelTerminateDeleteThread(SceUID thid);
 
 #endif

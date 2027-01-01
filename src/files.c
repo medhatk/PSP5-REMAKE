@@ -326,11 +326,18 @@ static void clear_readonly(const char *path)
     if (sceIoGetstat(path, &st) < 0)
         return;
     st.st_mode |= 0777;
+    st.st_attr &= ~0x01u; /* FAT read-only bit */
     sceIoChstat(path, &st,
 #ifdef FIO_CST_MODE
                 FIO_CST_MODE
 #else
                 0x0001
+#endif
+                |
+#ifdef FIO_CST_ATTR
+                FIO_CST_ATTR
+#else
+                0x0002
 #endif
     );
 }
@@ -485,7 +492,7 @@ static int copy_file_atomic(const char *src, const char *dst_dir, const char *ds
         sceIoRemove(tmp);
         return R_FAILED;
     }
-    sceIoRemove(bak);
+    remove_file_retry(bak);
     return R_OK;
 }
 
@@ -501,7 +508,7 @@ static int move_file_to(const char *src, const char *dst_dir, const char *dst, i
             char bak[MAX_PATH];
             if (temp_sibling(bak, sizeof(bak), dst_dir, ".psp5bak_") && sceIoRename(dst, bak) >= 0) {
                 if (sceIoRename(src, dst) >= 0) {
-                    sceIoRemove(bak);
+                    remove_file_retry(bak);
                     W.done += src_size;
                     return R_OK;
                 }
@@ -643,7 +650,7 @@ static int process_item(const char *src, const char *dst_dir, const char *target
 
     if (r != R_OK) {
         if (created_dir)
-            delete_tree(dst, 1, 0, 1, 0, depth); /* städa bara mapp som vi själva skapade i denna operation */
+            delete_tree(dst, 1, 0, 1, 1, depth); /* städa bara mapp som vi själva skapade i denna operation */
         return r;
     }
 
@@ -704,7 +711,7 @@ static int worker(SceSize args, void *argp)
         const char *bname = base_name(W.src[i]);
         snprintf(W.current, sizeof(W.current), "%s", bname);
         if (W.op == OP_DELETE) {
-            r = delete_tree(W.src[i], is_dir[i], 1, 0, 0, 0);
+            r = delete_tree(W.src[i], is_dir[i], 1, 0, 1, 0);
             continue;
         }
         int sk = 0;
@@ -1189,7 +1196,7 @@ static void run_act(int act)
             sound_play(SND_ERROR);
             break;
         }
-        sceIoRemove(bak);
+        remove_file_retry(bak);
         sound_play(SND_TOAST);
         load(s_ren_name, s_sel);
         break;
@@ -1596,9 +1603,9 @@ void files_open(void)
 
 static void finish_op(void)
 {
-    int op = W.op, r = W.result, skipped = W.skipped_any;
+    int op = W.op, r = W.result;
     stop_op();
-    if (op == OP_MOVE && r == R_OK && !skipped)
+    if (op == OP_MOVE && (r == R_OK || r == R_SRC_KEEP))
         clear_clip();
     static const StrId msg[] = { S_F_DONE, S_F_FAILED, S_F_NO_SPACE, S_F_CANCELLED, S_F_SRC_KEEP };
     toast(L(msg[r >= 0 && r < 5 ? r : R_FAILED]));

@@ -127,6 +127,7 @@ static void launch_homebrew(void)
 {
     struct SceKernelLoadExecVSHParam param;
     memset(&param, 0, sizeof(param));
+    param.size = sizeof(param);
     param.key = "game";
     param.argp = s_path;
     param.args = strlen(s_path) + 1;
@@ -150,6 +151,7 @@ static void launch_psn(void)
     }
 
     memset(&param, 0, sizeof(param));
+    param.size = sizeof(param);
     param.key = "umdemu";
     param.argp = s_argp;
     param.args = strlen(s_argp) + 1;
@@ -162,6 +164,7 @@ static void launch_pops(void)
 {
     struct SceKernelLoadExecVSHParam param;
     memset(&param, 0, sizeof(param));
+    param.size = sizeof(param);
     param.key = "pops";
     param.argp = s_path;
     param.args = strlen(s_path) + 1;

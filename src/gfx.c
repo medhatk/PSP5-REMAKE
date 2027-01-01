@@ -551,6 +551,8 @@ void gfx_tex_1to1(const Texture *t, float x, float y, u32 tint)
 /* 9-slice av en form-textur: hörnen får radien r, mitten sträcks ut. */
 static void nine_slice(const Texture *t, float x, float y, float w, float h, float r, u32 color)
 {
+    if (!t || !t->data)
+        return;
     if (r * 2 > w) r = w / 2;
     if (r * 2 > h) r = h / 2;
     const float S = SHAPE_SIZE, H = SHAPE_SIZE / 2.0f;
@@ -838,10 +840,13 @@ void gfx_stroke(const float *xy, const u32 *colors, int n, float width)
 
 void gfx_dot(float cx, float cy, float r, u32 color, int soft)
 {
+    const Texture *t = soft ? s_soft : s_disc;
+    if (!t || !t->data)
+        return;
     TVert *v = sceGuGetMemory(2 * sizeof(TVert));
     v[0] = (TVert){ 0, 0, color, cx - r, cy - r, 0 };
     v[1] = (TVert){ SHAPE_SIZE, SHAPE_SIZE, color, cx + r, cy + r, 0 };
-    bind(soft ? s_soft : s_disc);
+    bind(t);
     sceGuDrawArray(GU_SPRITES, TVERT_FMT, 2, 0, v);
 }
 

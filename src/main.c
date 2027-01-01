@@ -32,6 +32,9 @@
 #include "lastplayed.h"
 #include "savedata.h"
 #include "homeplugin.h"
+#include "video/logs.h"
+#include "video/meboot.h"
+#include "video/video.h"
 
 PSP_MODULE_INFO("PSP5_REMAKE", PSP_MODULE_USER, 0, 1); /* [medhatk] Renamed module info for PSP5 REMAKE */
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
@@ -73,7 +76,7 @@ static int power_callback(int unknown, int flags, void *common)
     if (flags & PSP_POWER_CB_RESUME_COMPLETE)
         s_resumed = 1;
     else if (flags & PSP_POWER_CB_SUSPENDING) {
-        sys_home_release(); /* som gpSP: HOME-dialogen på under viloläget, menyn stänger av den igen */
+        sys_home_suspend(1); /* som gpSP: HOME-dialogen på under viloläget, menyn tar tillbaka den efter resume */
         s_sleeping = 1;
     }
     return 0;
@@ -174,6 +177,7 @@ static int scan_thread(SceSize args, void *argp)
 /* Bygger upp allt: grafik, typsnitt, spellista, laddartråd. */
 static void app_start(EntryList *list, Ui *ui, int boot)
 {
+    logs_init();
     gfx_init();
     font_init(lang_needs_cjk());
     sound_init();
@@ -221,7 +225,7 @@ static void app_start(EntryList *list, Ui *ui, int boot)
  * sedan startskärmen. Musiken pausas under tiden. */
 #define WAKE_TIMEOUT 4.0f /* sekunder vaken utan "vaknat klart" – visa startskärmen ändå */
 
-static void sleep_and_wake(Ui *ui, int in_settings)
+static void sleep_and_wake(Ui *ui, int in_settings, int show_boot)
 {
     int wake_event = s_sleeping || s_resumed;
     int music = music_state() == MUSIC_PLAYING;
@@ -229,7 +233,8 @@ static void sleep_and_wake(Ui *ui, int in_settings)
         music_toggle_pause();
     if (ui->video_player && s_sleeping)
         videoplay_sleep(ui->video_player, 1);
-    sound_prepare_boot(); /* startljudet frigjordes efter förra startskärmen */
+    if (show_boot)
+        sound_prepare_boot(); /* startljudet frigjordes efter förra startskärmen */
     preview_pause(1);
 
     /* Svart i båda bildbuffertarna, sedan vilar psp5 utan att rita: grafikkretsen ska
@@ -254,13 +259,17 @@ static void sleep_and_wake(Ui *ui, int in_settings)
             s_resumed = 1;
     }
     s_sleeping = s_resumed = 0;
+    sys_home_suspend(0);
+    meboot_reset_state();
 
-    boot_run(&s_running, NULL);
+    if (show_boot)
+        boot_run(&s_running, NULL);
     if (music)
         music_toggle_pause();
     if (ui->video_player && wake_event)
         videoplay_woke(ui->video_player);
-    ui_replay_intro(ui);
+    if (show_boot)
+        ui_replay_intro(ui);
     osd_power_resync();
     preview_pause(in_settings); /* i inställningarna förblir den pausad */
 }
@@ -270,12 +279,15 @@ static void app_stop(EntryList *list, Ui *ui)
 {
     sys_home_release(); /* spelet, XMB och USB-läget ska ha systemets HOME-dialog */
     ui_video_player_close(ui); /* release its audio lease and drain video jobs before preview/music/graphics teardown */
+    ui_media_stop(); /* före umd_stop()/music_term(): mediatråden läser umd_video() och music_scanning() */
     umd_stop();
     loader_stop(); /* före music_term: laddaren läser musiklistan (omslagen) */
     preview_stop(); /* före music_term: förhandsvisningen använder samma ljudmoduler */
+    video_reset_modules();
     music_term();
     sound_term();
     ui_free(ui);
+    logs_term(); /* spola och stäng loggtråden innan USB/Filhanteraren/spelstart */
     logo_free();
     theme_term();
     font_term();
@@ -337,8 +349,8 @@ static void usb_mode(void)
     font_init(lang_needs_cjk());
     int usb_r = sys_usb_start();
     if (!usb_r) {
-        gfx_term();
         font_term();
+        gfx_term();
         return;
     }
     int blocked = usb_r == SYS_USB_USBNET;
@@ -399,6 +411,7 @@ static void usb_mode(void)
     if (!blocked)
         sys_usb_stop();
     s_sleeping = s_resumed = 0; /* viloläge under USB-läget: ingen startskärm efteråt */
+    sys_home_suspend(0);
     font_term();
     gfx_term();
 }
@@ -428,6 +441,8 @@ static void files_mode(void)
     files_close();
     sound_term();
     s_sleeping = s_resumed = 0;
+    sys_home_suspend(0);
+    meboot_reset_state();
     font_term();
     gfx_term();
 }
@@ -730,6 +745,7 @@ int main(int argc, char *argv[])
     snprintf(s_cache_dir, sizeof(s_cache_dir), "%s/cache", DATA_DIR);
     snprintf(s_list_cache, sizeof(s_list_cache), "%s/cache/list.bin", DATA_DIR);
     sceIoMkdir(DATA_DIR, 0777);
+    logs_init();
     int failed = start_begin(); /* först av allt – före allt som kan hänga sig */
     art_init(DATA_DIR);
     config_load(DATA_DIR); /* ljud och språk */
@@ -783,6 +799,7 @@ int main(int argc, char *argv[])
 #endif
 
     s_sleeping = s_resumed = 0; /* viloläge under startskärmen räknas inte */
+    sys_home_suspend(0);
     SliderState slider;
     slider_resync(&slider); /* do not trigger Standby on boot if slider starts closed */
     int in_settings = 0;
@@ -806,12 +823,14 @@ int main(int argc, char *argv[])
             dark = 0;
             charge_wake = 0;
             idle = 0;
-            if (g_boot_anim && ui.launch < 0 && !s_safe) {
-                sleep_and_wake(&ui, in_settings || in_info || in_savedata);
+            if (ui.launch < 0) {
+                int show_boot = g_boot_anim && !s_safe;
+                sleep_and_wake(&ui, in_settings || in_info || in_savedata, show_boot);
                 old = ~0u; /* knappen som hoppade över startskärmen räknas inte */
                 last = sceKernelGetSystemTimeWide();
             } else {
                 s_sleeping = s_resumed = 0;
+                sys_home_suspend(0);
                 osd_power_resync();
             }
             slider_resync(&slider);

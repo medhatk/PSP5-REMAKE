@@ -721,6 +721,11 @@ static void switch_tab(Ui *ui, int tab)
         ui->pic_folder = -1;
         ui->pic_folder_path[0] = 0;
     }
+    if (ui->tab == TAB_VIDEO && tab != TAB_VIDEO) {
+        tex_free(ui->vid_thumb);
+        ui->vid_thumb = NULL;
+        ui->vid_thumb_for = -1;
+    }
     ui->tab_prev = ui->tab;
     ui->tab = tab;
     ui->tab_anim = g_reduce_motion ? 1.0f : 0.0f;
@@ -779,6 +784,10 @@ void ui_ensure_visible_tab(Ui *ui)
                            ? TAB_MEDIA : TAB_GAMES;
         if (ui->tab == TAB_MUSIC)
             loader_cover_clear();
+        pic_clear_tex(ui);
+        tex_free(ui->vid_thumb);
+        ui->vid_thumb = NULL;
+        ui->vid_thumb_for = -1;
         ui->tab = fallback;
         ui->tab_prev = fallback;
         ui->tab_anim = 1;
@@ -2947,6 +2956,12 @@ static void media_thread_end(void)
     s_media_th = -1;
 }
 
+void ui_media_stop(void)
+{
+    s_media_quit = 1;
+    media_thread_end();
+}
+
 /* Varje bildruta: byter in färdiga listor och startar en ny skanning när det behövs */
 static void media_poll(Ui *ui)
 {
@@ -3487,10 +3502,11 @@ static void qs_flush_cfw(Ui *ui)
 
 static void qs_build_brightness(Ui *ui, int now)
 {
+    int max_lv = scePowerIsPowerOnline() > 0 ? 4 : 3;
     int n = 0;
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < max_lv; i++)
         ui->qs_br_levels[n++] = i;
-    if (now >= 4)
+    if (now >= max_lv)
         ui->qs_br_levels[n++] = now;
     ui->qs_br_n = n;
     ui->qs_br_idx = 0;
@@ -3623,8 +3639,12 @@ static void update_qs(Ui *ui, const UiInput *in, float dt)
         case QS_BRIGHTNESS:
             if (ui->qs_br_n > 0) {
                 int ni = (ui->qs_br_idx + 1) % ui->qs_br_n;
-                int now = sys_set_brightness(ui->qs_br_levels[ni]);
-                qs_build_brightness(ui, (now >= 0 && now <= 100) ? now : ui->qs_br_levels[ni]);
+                int prev = ui->qs_br_levels[ui->qs_br_idx];
+                int want = ui->qs_br_levels[ni];
+                int now = sys_set_brightness(want);
+                if (want > prev && now >= 0 && now == prev)
+                    now = sys_set_brightness(0);
+                qs_build_brightness(ui, (now >= 0 && now <= 100) ? now : want);
                 sound_play(SND_SLIDER_UP);
             } else {
                 sound_play(SND_ERROR);
@@ -3641,7 +3661,8 @@ static void update_qs(Ui *ui, const UiInput *in, float dt)
                 music_toggle_pause();
                 sound_play(SND_MUSIC_ACT);
             } else if (music_count() > 0) {
-                music_play(ui->music_sel);
+                int tidx = music_view_track(ui, ui->music_sel);
+                music_play(tidx >= 0 ? tidx : 0);
                 sound_play(SND_MUSIC_ACT);
             } else {
                 sound_play(SND_ERROR);
@@ -3698,7 +3719,8 @@ static int update_cc(Ui *ui, const UiInput *in, float dt)
             music_toggle_pause();
             sound_play(SND_MUSIC_ACT);
         } else if (music_count()) {
-            music_play(ui->music_sel);
+            int tidx = music_view_track(ui, ui->music_sel);
+            music_play(tidx >= 0 ? tidx : 0);
             sound_play(SND_MUSIC_ACT);
         } else {
             sound_play(SND_ERROR);
@@ -3813,8 +3835,8 @@ int ui_update(Ui *ui, const UiInput *in, float dt)
         /* Keep the async background queue moving while the modal owns the controls. */
         ui->still += dt;
         update_background(ui, dt);
-        u32 confirm = PSP_CTRL_CROSS;
-        u32 cancel = PSP_CTRL_CIRCLE;
+        u32 confirm = ui->confirm_circle ? PSP_CTRL_CIRCLE : PSP_CTRL_CROSS;
+        u32 cancel = ui->confirm_circle ? PSP_CTRL_CROSS : PSP_CTRL_CIRCLE;
         if (in->pressed & cancel) {
             ui->launch_confirm = 0;
             if (ui->tab == TAB_SEARCH)
@@ -7940,7 +7962,8 @@ int ui_standby_update(Ui *ui, const UiInput *in, float dt)
     if (ui->sb_time < 0.3f)
         return SB_NONE;
 
-    if (in->pressed & PSP_CTRL_HOME) {
+    u32 unlock_mask = sys_home_available() ? PSP_CTRL_HOME : (PSP_CTRL_HOME | PSP_CTRL_START);
+    if (in->pressed & unlock_mask) {
         ui->seek_dir = ui->seeking = 0;
         sound_play(SND_SIDE_OUT);
         return SB_UNLOCK;
@@ -8063,7 +8086,8 @@ int ui_standby_update(Ui *ui, const UiInput *in, float dt)
             music_toggle_pause();
             sound_play(SND_MUSIC_ACT);
         } else if (music_count()) {
-            music_play(ui->music_sel);
+            int tidx = music_view_track(ui, ui->music_sel);
+            music_play(tidx >= 0 ? tidx : 0);
             sound_play(SND_MUSIC_ACT);
         } else {
             sound_play(SND_ERROR);
@@ -8116,7 +8140,7 @@ int ui_standby_dark_update(Ui *ui, const UiInput *in, float dt)
     media_poll(ui);
     if (standby_tick_sleep_timer(ui, dt))
         return SB_SLEEP;
-    if (in->pressed & (PSP_CTRL_HOME | PSP_CTRL_SELECT | PSP_CTRL_TRIANGLE))
+    if (in->pressed & (PSP_CTRL_HOME | PSP_CTRL_SELECT | PSP_CTRL_TRIANGLE | PSP_CTRL_START))
         return SB_UNLOCK;
     if (in->pressed & (PSP_CTRL_UP | PSP_CTRL_DOWN)) {
         int vol = sys_volume();
@@ -8134,7 +8158,8 @@ int ui_standby_dark_update(Ui *ui, const UiInput *in, float dt)
             music_toggle_pause();
             sound_play(SND_MUSIC_ACT);
         } else if (music_count()) {
-            music_play(ui->music_sel);
+            int tidx = music_view_track(ui, ui->music_sel);
+            music_play(tidx >= 0 ? tidx : 0);
             sound_play(SND_MUSIC_ACT);
         }
     } else if (music_current() >= 0) {
@@ -8438,19 +8463,26 @@ void ui_draw_standby(Ui *ui)
         float right_start = pwr_x - 22.0f;
 
         const char *unlock = L(S_STANDBY_UNLOCK);
-        float avail_w = right_start - left_end - 16.0f;
+        int has_home = sys_home_available();
+        float cap_w = has_home ? 15.0f : (text_width(0.46f, 0, "START") + 11.0f + 5.0f);
+        float avail_w = right_start - left_end - cap_w - 4.0f;
         if (avail_w < 70.0f)
             avail_w = 70.0f;
         float usz = text_fit(0.54f, 0.38f, 0, avail_w, unlock);
         float uw = text_width(usz, 0, unlock);
-        float ux = SCREEN_W * 0.5f - (14.0f + uw) * 0.5f;
-        if (ux + 14.0f + uw > right_start)
-            ux = right_start - (14.0f + uw);
+        float ux = SCREEN_W * 0.5f - (cap_w + uw) * 0.5f;
+        if (ux + cap_w + uw > right_start)
+            ux = right_start - (cap_w + uw);
         if (ux < left_end)
             ux = left_end;
-        /* [medhatk] PlayStation logo glyph from Figma representing the PSP HOME/PS button */
-        draw_icon(ICON_PS_LOGO, &s_ps_logo_tex, ux + 6.5f, hy, hc);
-        text_draw(ux + 15.0f, hy + 4.0f, usz, 0, hc, ALIGN_LEFT, unlock);
+        if (has_home) {
+            /* [medhatk] PlayStation logo glyph from Figma representing the PSP HOME/PS button */
+            draw_icon(ICON_PS_LOGO, &s_ps_logo_tex, ux + 6.5f, hy, hc);
+            text_draw(ux + 15.0f, hy + 4.0f, usz, 0, hc, ALIGN_LEFT, unlock);
+        } else {
+            ux += key_cap(ux, hy, "START", 0.95f * ha) + 5.0f;
+            text_draw(ux, hy + 4.0f, usz, 0, hc, ALIGN_LEFT, unlock);
+        }
     }
 
     /* [medhatk] Slide-up Power overlay (Screen Off / Sleep / Shut down / Sleep Timer) when Triangle is toggled */

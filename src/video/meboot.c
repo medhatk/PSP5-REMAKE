@@ -96,3 +96,4 @@ int meboot_start(int type)
 }
 
 int meboot_current(void) { return s_cur; }
+void meboot_reset_state(void) { s_cur = 0; }
