@@ -13,13 +13,6 @@ LDFLAGS += -Wl,--gc-sections
 # videoplay.c includes the application language header from src/.
 src/video/videoplay.o: CFLAGS += -Isrc
 
-HOME_PLUGIN_SRCS = home_plugin/main.c home_plugin/menu_ui.c home_plugin/menu_ui.h \
-                   home_plugin/fb.c home_plugin/fb.h home_plugin/font8x8.h home_plugin/home_shared.h
-src/home_prx_data.h: $(HOME_PLUGIN_SRCS) tools/bin2h.py
-	$(MAKE) -C home_plugin
-	python3 tools/bin2h.py home_plugin/psp5_home.prx src/home_prx_data.h
-src/homeplugin.o: src/home_prx_data.h
-
 # ARK=4 bygger ARK-4-versionen: utan ARK-5:s ArkCtrl-bibliotek (finns inte i ARK-4)
 ifeq ($(ARK),4)
 ARKFLAGS = -DPSP5_ARK4
@@ -43,3 +36,11 @@ PSP_EBOOT_PIC1 = res/PIC1.PNG
 
 PSPSDK = $(shell psp-config --pspsdk-path)
 include $(PSPSDK)/lib/build.mak
+
+HOME_PLUGIN_SRCS = home_plugin/main.c home_plugin/menu_ui.c home_plugin/menu_ui.h \
+                   home_plugin/fb.c home_plugin/fb.h home_plugin/font_data.h home_plugin/home_shared.h \
+                   home_plugin/exports.exp home_plugin/Makefile
+src/home_prx_data.h: $(HOME_PLUGIN_SRCS) tools/bin2h.py
+	$(MAKE) -C home_plugin
+	python3 tools/bin2h.py home_plugin/psp5_home.prx src/home_prx_data.h
+src/homeplugin.o: src/home_prx_data.h

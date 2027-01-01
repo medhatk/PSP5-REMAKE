@@ -8077,7 +8077,7 @@ void ui_draw_standby(Ui *ui)
     /* [medhatk] Large centered digital clock (with blinking colon) + formatted date (respects DST & Date/Time format) */
     static u32 s_sb_shown, s_sb_clk_us;
     static int s_sb_clk_init;
-    static pspTime s_sb_raw_t;
+    static ScePspDateTime s_sb_raw_t;
     static int s_sb_has_raw;
     if (!s_sb_clk_init || (u32)(now_us - s_sb_clk_us) >= 250000u) {
         s_sb_shown = dt_now();
