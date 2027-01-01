@@ -126,10 +126,16 @@ static void toast(const char *msg)
 /* ---------------------------------------------------------------------- */
 /* sökvägar och enheter */
 
-static void join(char *out, int size, const char *dir, const char *name)
+static int join(char *out, int size, const char *dir, const char *name)
 {
-    int n = strlen(dir);
-    snprintf(out, size, n && dir[n - 1] == '/' ? "%s%s" : "%s/%s", dir, name);
+    int n = (int)strlen(dir);
+    int r = snprintf(out, size, n && dir[n - 1] == '/' ? "%s%s" : "%s/%s", dir, name);
+    if (r < 0 || r >= size) {
+        if (size > 0)
+            out[0] = 0;
+        return 0;
+    }
+    return 1;
 }
 
 static const char *base_name(const char *path)
@@ -224,9 +230,13 @@ static int read_dir(const char *path, FileEntry **out)
         if (strcmp(ent.d_name, ".") && strcmp(ent.d_name, "..")) {
             if (n == cap) {
                 cap = cap ? cap * 2 : 32;
-                FileEntry *grown = realloc(list, cap * sizeof(*list));
-                if (!grown)
-                    break;
+                FileEntry *grown = realloc(list, (size_t)cap * sizeof(*list));
+                if (!grown) {
+                    free(list);
+                    sceIoDclose(d);
+                    *out = NULL;
+                    return -1;
+                }
                 list = grown;
             }
             FileEntry *e = &list[n++];
@@ -249,7 +259,8 @@ static int read_dir(const char *path, FileEntry **out)
 /* Hittar ett ledigt namn "namn (2).ext" .. "namn (999).ext". 1 = ledigt hittades, 0 = alla upptagna. */
 static int unique_dest(char *out, int size, const char *dir, const char *name, int is_dir)
 {
-    join(out, size, dir, name);
+    if (!join(out, size, dir, name))
+        return 0;
     SceIoStat st;
     if (sceIoGetstat(out, &st) < 0)
         return 1;
@@ -259,8 +270,11 @@ static int unique_dest(char *out, int size, const char *dir, const char *name, i
     int stem = dot ? (int)(dot - name) : (int)strlen(name);
     for (int k = 2; k < 1000; k++) {
         char alt[300];
-        snprintf(alt, sizeof(alt), "%.*s (%d)%s", stem, name, k, dot ? dot : "");
-        join(out, size, dir, alt);
+        int ar = snprintf(alt, sizeof(alt), "%.*s (%d)%s", stem, name, k, dot ? dot : "");
+        if (ar < 0 || ar >= (int)sizeof(alt))
+            continue;
+        if (!join(out, size, dir, alt))
+            continue;
         if (sceIoGetstat(out, &st) < 0)
             return 1;
     }
@@ -273,8 +287,11 @@ static int temp_sibling(char *out, int size, const char *dir, const char *prefix
     SceIoStat st;
     for (int k = 0; k < 1000; k++) {
         char tmp[48];
-        snprintf(tmp, sizeof(tmp), "%s%d", prefix, k);
-        join(out, size, dir, tmp);
+        int tr = snprintf(tmp, sizeof(tmp), "%s%d", prefix, k);
+        if (tr < 0 || tr >= (int)sizeof(tmp))
+            return 0;
+        if (!join(out, size, dir, tmp))
+            return 0;
         if (sceIoGetstat(out, &st) < 0)
             return 1;
     }
@@ -295,7 +312,8 @@ static void tree_size(const char *path, int is_dir, u64 bytes, u64 *total_bytes,
     int n = read_dir(path, &list);
     for (int i = 0; i < n; i++) {
         char child[MAX_PATH];
-        join(child, sizeof(child), path, list[i].name);
+        if (!join(child, sizeof(child), path, list[i].name))
+            continue;
         tree_size(child, list[i].kind == KIND_DIR, list[i].bytes, total_bytes, items, depth + 1);
     }
     free(list);
@@ -348,7 +366,10 @@ static int delete_tree(const char *path, int is_dir, int count, int force_cleanu
             return R_FAILED;
         for (int i = 0; i < n && r == R_OK; i++) {
             char child[MAX_PATH];
-            join(child, sizeof(child), path, list[i].name);
+            if (!join(child, sizeof(child), path, list[i].name)) {
+                r = R_FAILED;
+                break;
+            }
             r = delete_tree(child, list[i].kind == KIND_DIR, count, force_cleanup, retry_ro, depth + 1);
         }
         free(list);
@@ -534,7 +555,8 @@ static int process_item(const char *src, const char *dst_dir, const char *target
         if (!unique_dest(dst, sizeof(dst), dst_dir, target_name, src_dir))
             return R_FAILED;
     } else {
-        join(dst, sizeof(dst), dst_dir, target_name);
+        if (!join(dst, sizeof(dst), dst_dir, target_name))
+            return R_FAILED;
     }
 
     if (src_dir && is_inside(dst_dir, src))
@@ -608,7 +630,10 @@ static int process_item(const char *src, const char *dst_dir, const char *target
     int child_copy_only = copy_only || (created_dir && W.op == OP_MOVE);
     for (int i = 0; i < n && r == R_OK; i++) {
         char child_src[MAX_PATH];
-        join(child_src, sizeof(child_src), src, list[i].name);
+        if (!join(child_src, sizeof(child_src), src, list[i].name)) {
+            r = R_FAILED;
+            break;
+        }
         int sk = 0;
         r = process_item(child_src, dst, list[i].name, 0, child_copy_only, depth + 1, &sk);
         if (sk)
@@ -861,7 +886,8 @@ static int targets(char **out)
         if (any ? !s_items[i].marked : i != s_sel)
             continue;
         char p[MAX_PATH];
-        join(p, sizeof(p), s_path, s_items[i].name);
+        if (!join(p, sizeof(p), s_path, s_items[i].name))
+            continue;
         if ((out[n] = strdup(p)))
             n++;
     }
@@ -1054,8 +1080,11 @@ static void rename_selected(void)
         sound_play(SND_ERROR);
         return;
     }
-    join(from, sizeof(from), s_path, s_items[idx].name);
-    join(to, sizeof(to), s_path, name);
+    if (!join(from, sizeof(from), s_path, s_items[idx].name) || !join(to, sizeof(to), s_path, name)) {
+        toast(L(S_F_BAD_NAME));
+        sound_play(SND_ERROR);
+        return;
+    }
 
     /* Bara skiftlägesändring på samma fil/mapp (FAT är skiftlägesokänsligt) */
     if (!strcasecmp(name, s_items[idx].name)) {
@@ -1112,7 +1141,11 @@ static void new_folder(void)
         sound_play(SND_ERROR);
         return;
     }
-    join(path, sizeof(path), s_path, name);
+    if (!join(path, sizeof(path), s_path, name)) {
+        toast(L(S_F_BAD_NAME));
+        sound_play(SND_ERROR);
+        return;
+    }
     SceIoStat st;
     if (sceIoGetstat(path, &st) >= 0 || sceIoMkdir(path, 0777) < 0) {
         toast(L(S_F_FAILED));
@@ -1268,7 +1301,8 @@ static int can_open(const FileEntry *e)
 static int text_load(void)
 {
     char path[MAX_PATH];
-    join(path, sizeof(path), s_path, s_items[s_sel].name);
+    if (!join(path, sizeof(path), s_path, s_items[s_sel].name))
+        return 0;
     SceUID fd = sceIoOpen(path, PSP_O_RDONLY, 0);
     if (fd < 0)
         return 0;
@@ -1403,7 +1437,8 @@ static int view_load(void)
     char path[MAX_PATH];
     char fallback_msg[96] = "";
     view_free();
-    join(path, sizeof(path), s_path, s_items[s_sel].name);
+    if (!join(path, sizeof(path), s_path, s_items[s_sel].name))
+        return 0;
     s_view_gif = gif_player_open(path, &s_view_info, fallback_msg, (int)sizeof(fallback_msg));
     if (!s_view_gif) {
         s_view = img_load_texture_file(path, SCREEN_W, SCREEN_H, GU_PSM_8888, &s_view_info);
@@ -1438,8 +1473,7 @@ static void view_update(const UiInput *in, float dt)
     }
     if (in->pressed & PSP_CTRL_SQUARE) {
         char path[MAX_PATH];
-        join(path, sizeof(path), s_path, s_items[s_sel].name);
-        if (strlen(path) >= sizeof(g_wallpaper)) { /* får inte plats i psp5.cfg */
+        if (!join(path, sizeof(path), s_path, s_items[s_sel].name) || strlen(path) >= sizeof(g_wallpaper)) { /* får inte plats i psp5.cfg */
             toast(L(S_F_FAILED));
             sound_play(SND_ERROR);
             return;
@@ -1677,9 +1711,13 @@ int files_update(const UiInput *in, float dt)
     if (in->pressed & ok_mask()) {
         if (e && e->kind != KIND_FILE) {
             char path[MAX_PATH];
-            join(path, sizeof(path), s_path, e->name);
-            enter(e->kind == KIND_DEVICE ? e->name : path, NULL);
-            sound_play(SND_SELECT);
+            if (e->kind != KIND_DEVICE && !join(path, sizeof(path), s_path, e->name)) {
+                toast(L(S_F_FAILED));
+                sound_play(SND_ERROR);
+            } else {
+                enter(e->kind == KIND_DEVICE ? e->name : path, NULL);
+                sound_play(SND_SELECT);
+            }
         } else if (e && is_image(e)) {
             if (view_load()) {
                 s_viewing = 1;
@@ -1698,10 +1736,14 @@ int files_update(const UiInput *in, float dt)
                 sound_play(SND_ERROR);
             }
         } else if (e && (is_music(e) || is_game(e))) {
-            join(s_open_path, sizeof(s_open_path), s_path, e->name);
-            s_open_kind = is_music(e) ? FO_MUSIC : FO_GAME;
-            sound_play(SND_SELECT);
-            return 1;
+            if (!join(s_open_path, sizeof(s_open_path), s_path, e->name)) {
+                toast(L(S_F_FAILED));
+                sound_play(SND_ERROR);
+            } else {
+                s_open_kind = is_music(e) ? FO_MUSIC : FO_GAME;
+                sound_play(SND_SELECT);
+                return 1;
+            }
         }
     } else if ((in->pressed & PSP_CTRL_SQUARE) && e && e->kind != KIND_DEVICE) {
         e->marked ^= 1;

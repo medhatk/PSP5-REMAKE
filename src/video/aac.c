@@ -70,7 +70,8 @@ typedef struct {
 } Huff; /* the codes of the standard are canonical: a code of length l is first[l] + its place among the codes of that length */
 
 static Huff g_huff[12]; /* spectrum books 1..11 at 0..10, the scale factors at 11 */
-static float g_pow43[8192 + 16]; /* (a pulse adds up to 15 to a value of up to 8191) */
+#define POW43_LEN (8192 + 64)
+static float g_pow43[POW43_LEN]; /* (up to 4 pulses can add up to 60 to a value of up to 8191) */
 static float g_win_long[2][1024], g_win_short[2][128]; /* rising halves: sine and Kaiser-Bessel derived */
 static int g_ready;
 
@@ -253,7 +254,7 @@ static void tables_init(void)
     static const int N[12] = { 81, 81, 81, 81, 81, 81, 64, 64, 169, 169, 289, 121 };
     for (int i = 0; i < 12; i++)
         huff_build(&g_huff[i], LEN[i], CODE[i], N[i]);
-    for (int i = 0; i < 8192 + 16; i++)
+    for (int i = 0; i < POW43_LEN; i++)
         g_pow43[i] = (float)pow((double)i, 4.0 / 3.0);
     for (int n = 0; n < 1024; n++) {
         g_win_long[0][n] = (float)sin(M_PI * (n + 0.5) / 2048.0);
@@ -648,10 +649,12 @@ static void dequant(AacDec *d, Chan *c)
             k += c->pulse_off[i];
             if (k >= 1024)
                 break;
-            if (c->q[k] > 0)
-                c->q[k] = (short)(c->q[k] + c->pulse_amp[i]);
-            else
-                c->q[k] = (short)(c->q[k] - c->pulse_amp[i]);
+            int nv = c->q[k] > 0 ? (int)c->q[k] + c->pulse_amp[i] : (int)c->q[k] - c->pulse_amp[i];
+            if (nv > POW43_LEN - 1)
+                nv = POW43_LEN - 1;
+            else if (nv < -(POW43_LEN - 1))
+                nv = -(POW43_LEN - 1);
+            c->q[k] = (short)nv;
         }
     }
     int win0 = 0;
@@ -677,7 +680,10 @@ static void dequant(AacDec *d, Chan *c)
                     float gain = gain_of(c->sf[g][s] - 100);
                     for (int k = 0; k < width; k++) {
                         int v = q[k];
-                        out[k] = v < 0 ? -g_pow43[-v] * gain : g_pow43[v] * gain;
+                        int av = v < 0 ? -v : v;
+                        if (av >= POW43_LEN)
+                            av = POW43_LEN - 1;
+                        out[k] = v < 0 ? -g_pow43[av] * gain : g_pow43[av] * gain;
                     }
                 }
             }

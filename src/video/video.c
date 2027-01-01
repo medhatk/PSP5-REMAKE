@@ -916,9 +916,17 @@ static int soft_prepare(Video *v)
         v->why = "the software decoder cannot take this stream";
         return 0;
     }
+    int dw = h264d_width(v->dec), dh = h264d_height(v->dec);
+    if (dw <= 0 || dh <= 0 || dw > FRAME_W || dh > 512) {
+        h264d_free(v->dec);
+        v->dec = NULL;
+        v->soft_why = H264_SIZE;
+        v->why = "the picture is bigger than 512 x 512";
+        return 0;
+    }
     v->soft = 1;
-    v->w = h264d_width(v->dec);
-    v->h = h264d_height(v->dec);
+    v->w = dw;
+    v->h = dh;
     crumb4("soft", v->w, v->h, h264d_nref(v->dec), v->um.unsupported);
     return 1;
 }
@@ -1851,6 +1859,12 @@ static void soft_publish(Video *v)
     v->pending = 0;
     if (v->pend_ts + 0.034 < v->skip_until - 0.03)
         return;
+    int dw = h264d_width(v->dec), dh = h264d_height(v->dec);
+    if (dw <= 0 || dh <= 0 || dw > FRAME_W || dw > v->w || dh > v->h) {
+        v->why = "the decoded picture exceeded buffer bounds";
+        video_mark_failed(v);
+        return;
+    }
     int rd = v->rdy, fr = v->front, b = 0;
     while (b == rd || b == fr)
         b++;

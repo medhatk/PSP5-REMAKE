@@ -17,6 +17,7 @@ static const EntryList *s_list;
 static IconSlot *s_slots;
 static u8 *s_keep;
 static SceUID s_thread = -1;
+static SceUID s_view_lock = -1;
 static volatile int s_quit;
 static volatile int s_focus;
 static const LoaderView *volatile s_view;
@@ -50,31 +51,40 @@ static volatile u32 s_cov_pool_epoch = 1;
 
 static int load_icon_near(int range)
 {
-    const LoaderView *v = s_view; /* en ögonblicksbild – fliken kan bytas under tiden */
-    int focus = s_focus;
-    if (!v)
+    int pick = -1;
+    if (s_view_lock >= 0 && sceKernelWaitSema(s_view_lock, 1, NULL) < 0)
         return 0;
-    for (int d = 0; d <= range; d++) {
-        for (int sign = 0; sign < 2; sign++) {
-            int p = sign ? focus - d : focus + d;
-            if (p < 0 || p >= v->count)
-                continue;
-            int i = v->idx[p];
-            if (i < 0 || i >= s_list->count)
-                return 0; /* shortcut: fliken byggdes om under tiden (ui_relist) – fångar inte allt, ett lås behövs om det syns krascher */
-            if (s_slots[i].state != SLOT_EMPTY)
-                continue;
-            s_slots[i].state = SLOT_LOADING;
-            u32 accent = 0;
-            Texture *t = art_load_icon(&s_list->items[i], &accent);
-            s_slots[i].tex = t;
-            s_slots[i].accent = accent;
-            s_slots[i].shown = 0;
-            s_slots[i].state = t ? SLOT_READY : SLOT_MISSING;
-            return 1;
+    const LoaderView *v = s_view;
+    int focus = s_focus;
+    if (v && v->idx && s_slots) {
+        for (int d = 0; d <= range && pick < 0; d++) {
+            for (int sign = 0; sign < 2 && pick < 0; sign++) {
+                int p = sign ? focus - d : focus + d;
+                if (p < 0 || p >= v->count)
+                    continue;
+                int i = v->idx[p];
+                if (i < 0 || i >= s_list->count)
+                    continue;
+                if (s_slots[i].state != SLOT_EMPTY)
+                    continue;
+                s_slots[i].state = SLOT_LOADING;
+                pick = i;
+            }
         }
     }
-    return 0;
+    if (s_view_lock >= 0)
+        sceKernelSignalSema(s_view_lock, 1);
+
+    if (pick < 0)
+        return 0;
+    u32 accent = 0;
+    Texture *t = art_load_icon(&s_list->items[pick], &accent);
+    s_slots[pick].tex = t;
+    s_slots[pick].accent = accent;
+    s_slots[pick].shown = 0;
+    __sync_synchronize();
+    s_slots[pick].state = t ? SLOT_READY : SLOT_MISSING;
+    return 1;
 }
 
 static int load_bg(void)
@@ -87,6 +97,7 @@ static int load_bg(void)
     s_bg_tex = art_load_bg(&s_list->items[want]);
     s_bg_logo = art_load_logo(&s_list->items[want]);
     s_bg_index = want;
+    __sync_synchronize();
     s_bg_done = 1;
     return 1;
 }
@@ -101,6 +112,7 @@ static int load_cover(void)
         return 0;
     s_cov_tex = art_load_cover(t->path, t->has_album_tag ? t->album : "");
     s_cov_index = want;
+    __sync_synchronize();
     s_cov_done = 1;
     return 1;
 }
@@ -136,7 +148,7 @@ static int load_cover_pool(void)
     const Track *t = track >= 0 ? music_track(track) : NULL;
     Texture *tex = t ? art_load_cover(t->path, t->has_album_tag ? t->album : "") : NULL;
     if (ep != s_cov_pool_epoch || s_quit || gen != music_generation()) {
-        tex_free(tex);
+        tex_free_bg(tex);
         s->tex = NULL;
         __sync_synchronize();
         s->state = SLOT_EMPTY;
@@ -163,8 +175,15 @@ void loader_start(const EntryList *list)
 {
     int n = list->count ? list->count : 1;
     s_list = list;
-    s_slots = calloc(n, sizeof(IconSlot));
-    s_keep = calloc(n, 1);
+    s_slots = calloc((size_t)n, sizeof(IconSlot));
+    s_keep = calloc((size_t)n, 1);
+    if (!s_slots || !s_keep) {
+        free(s_slots);
+        free(s_keep);
+        s_slots = NULL;
+        s_keep = NULL;
+        return;
+    }
     s_view = NULL;
     s_quit = 0;
     s_focus = 0;
@@ -176,10 +195,13 @@ void loader_start(const EntryList *list)
     s_cov_pool_epoch++;
     s_bg_done = 0;
     s_bg_tex = s_bg_logo = NULL;
+    s_view_lock = sceKernelCreateSema("psp5_lview", 0, 1, 1, NULL);
     /* lägre prioritet (högre siffra) än huvudtråden så att animationerna går först */
     s_thread = sceKernelCreateThread("psp5_loader", loader_thread, 0x30, 0x10000, PSP_THREAD_ATTR_USER, NULL);
-    if (s_thread >= 0)
-        sceKernelStartThread(s_thread, 0, NULL);
+    if (s_thread >= 0 && sceKernelStartThread(s_thread, 0, NULL) < 0) {
+        sceKernelDeleteThread(s_thread);
+        s_thread = -1;
+    }
 }
 
 void loader_stop(void)
@@ -189,6 +211,10 @@ void loader_stop(void)
         sceKernelWaitThreadEnd(s_thread, NULL);
         sceKernelDeleteThread(s_thread);
         s_thread = -1;
+    }
+    if (s_view_lock >= 0) {
+        sceKernelDeleteSema(s_view_lock);
+        s_view_lock = -1;
     }
     if (s_slots) {
         for (int i = 0; i < s_list->count; i++)
@@ -216,19 +242,24 @@ void loader_stop(void)
 
 void loader_set_view(const LoaderView *view)
 {
+    if (s_view_lock >= 0)
+        sceKernelWaitSema(s_view_lock, 1, NULL);
     s_view = view;
+    __sync_synchronize();
+    if (s_view_lock >= 0)
+        sceKernelSignalSema(s_view_lock, 1);
 }
 
 void loader_focus(int view_pos)
 {
     const LoaderView *v = s_view;
     s_focus = view_pos;
-    if (!v || !s_slots)
+    if (!v || !v->idx || !s_slots || !s_keep)
         return;
 
-    memset(s_keep, 0, s_list->count);
+    memset(s_keep, 0, (size_t)s_list->count);
     for (int p = view_pos - KEEP_RANGE; p <= view_pos + KEEP_RANGE; p++)
-        if (p >= 0 && p < v->count)
+        if (p >= 0 && p < v->count && v->idx[p] >= 0 && v->idx[p] < s_list->count)
             s_keep[v->idx[p]] = 1;
 
     for (int i = 0; i < s_list->count; i++) {
@@ -236,6 +267,7 @@ void loader_focus(int view_pos)
         if (!s_keep[i] && (s->state == SLOT_READY || s->state == SLOT_MISSING)) {
             tex_free(s->tex);
             s->tex = NULL;
+            __sync_synchronize();
             s->state = SLOT_EMPTY;
         }
     }
@@ -257,6 +289,7 @@ int loader_take_bg(int *list_index, Texture **tex, Texture **logo)
 {
     if (!s_bg_done)
         return 0;
+    __sync_synchronize();
     *list_index = s_bg_index;
     *tex = s_bg_tex;
     *logo = s_bg_logo;
@@ -266,6 +299,7 @@ int loader_take_bg(int *list_index, Texture **tex, Texture **logo)
      * s_bg_done, så att tråden inte hinner läsa det gamla önskemålet en gång till. */
     if (s_bg_want == s_bg_index)
         s_bg_want = -1;
+    __sync_synchronize();
     s_bg_done = 0;
     return 1;
 }
@@ -279,11 +313,13 @@ int loader_take_cover(int *track, Texture **tex)
 {
     if (!s_cov_done)
         return 0;
+    __sync_synchronize();
     *track = s_cov_index;
     *tex = s_cov_tex;
     s_cov_tex = NULL;
     if (s_cov_want == s_cov_index) /* uppfyllt – se loader_take_bg */
         s_cov_want = -1;
+    __sync_synchronize();
     s_cov_done = 0;
     return 1;
 }

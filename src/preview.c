@@ -65,7 +65,10 @@ void preview_trace(const char *fmt, ...)
 #endif
 }
 
-static SceUID s_thread = -1, s_lock = -1;
+static SceUID s_thread = -1, s_lock = -1, s_frame_lock = -1;
+#define RETIRED_MAX 16
+static Texture *s_retired[RETIRED_MAX];
+static int s_retired_n;
 static volatile int s_quit, s_paused;
 static volatile int s_gen;          /* ökar när önskat spel byts */
 static int s_want = -1;             /* senast begärda index (huvudtråden) */
@@ -370,19 +373,31 @@ static int video_thread(SceSize args, void *argp)
     preview_trace("video: start %u byte, %dx%d (kort %d)", s_vid_size, w, h, s_card_mode);
     if (w <= 0 || w > BUF_W || h <= 0 || h > MAX_VID_H)
         return 0;
+    int sx = 0, sy = 0, sw = w, sh = h;
     if (s_card_mode) {
-        compute_card_rect(w, h, &s_sub_x, &s_sub_y, &s_sub_w, &s_sub_h);
-        build_corner_mask(s_sub_w, s_sub_h);
+        compute_card_rect(w, h, &sx, &sy, &sw, &sh);
+        build_corner_mask(sw, sh);
     } else {
-        s_sub_x = 0;
-        s_sub_y = 0;
-        s_sub_w = w;
-        s_sub_h = h;
         s_corner_r = 0;
     }
-    for (int i = 0; i < FRAMES; i++)
-        if (!(s_tex[i] = frame_create(w, h)))
+    Texture *created[FRAMES] = { 0 };
+    for (int i = 0; i < FRAMES; i++) {
+        if (!(created[i] = frame_create(w, h))) {
+            for (int j = 0; j < i; j++)
+                tex_free_bg(created[j]);
             return 0;
+        }
+    }
+    if (s_frame_lock >= 0)
+        sceKernelWaitSema(s_frame_lock, 1, NULL);
+    s_sub_x = sx;
+    s_sub_y = sy;
+    s_sub_w = sw;
+    s_sub_h = sh;
+    for (int i = 0; i < FRAMES; i++)
+        s_tex[i] = created[i];
+    if (s_frame_lock >= 0)
+        sceKernelSignalSema(s_frame_lock, 1);
     preview_trace("video: bildbuffertar %p %p %p", s_tex[0]->data, s_tex[1]->data, s_tex[2]->data);
     while (!s_stop && play_video_once(w, h)) /* om och om igen, som i XMB */
         ;
@@ -390,6 +405,22 @@ static int video_thread(SceSize args, void *argp)
 }
 
 /* --- styrning --- */
+
+static void flush_retired_main(void)
+{
+    Texture *to_free[RETIRED_MAX];
+    int n = 0;
+    if (s_frame_lock >= 0)
+        sceKernelWaitSema(s_frame_lock, 1, NULL);
+    n = s_retired_n;
+    for (int i = 0; i < n; i++)
+        to_free[i] = s_retired[i];
+    s_retired_n = 0;
+    if (s_frame_lock >= 0)
+        sceKernelSignalSema(s_frame_lock, 1);
+    for (int i = 0; i < n; i++)
+        tex_free(to_free[i]);
+}
 
 static void stop_players(void)
 {
@@ -402,17 +433,30 @@ static void stop_players(void)
             *th[i] = -1;
         }
     }
+    if (s_frame_lock >= 0)
+        sceKernelWaitSema(s_frame_lock, 1, NULL);
     s_frame_for = -1;
     s_shown = -1;
     s_card_mode = 0;
     s_sub_x = s_sub_y = s_sub_w = s_sub_h = 0;
     s_corner_r = 0;
-    if (s_tex[0])
-        sceKernelDelayThread(50 * 1000); /* GE kan fortfarande läsa bilden som ritades sist */
     for (int i = 0; i < FRAMES; i++) {
-        tex_free(s_tex[i]);
+        if (!s_tex[i])
+            continue;
+        /* Defer tex_free() to the main thread after gfx_end() so GE never reads freed RAM. */
+        while (s_retired_n >= RETIRED_MAX && !s_quit) {
+            if (s_frame_lock >= 0)
+                sceKernelSignalSema(s_frame_lock, 1);
+            sceKernelDelayThread(5000);
+            if (s_frame_lock >= 0)
+                sceKernelWaitSema(s_frame_lock, 1, NULL);
+        }
+        if (s_retired_n < RETIRED_MAX)
+            s_retired[s_retired_n++] = s_tex[i];
         s_tex[i] = NULL;
     }
+    if (s_frame_lock >= 0)
+        sceKernelSignalSema(s_frame_lock, 1);
     free(s_snd);
     free(s_vid);
     s_snd = s_vid = NULL;
@@ -505,6 +549,8 @@ static int control_thread(SceSize args, void *argp)
 
 void preview_want_ex(const Entry *e, int list_index, int card_mode)
 {
+    /* Called on main thread during ui_update(), after the prior frame's gfx_end() synced GE. */
+    flush_retired_main();
     if (s_paused || !e)
         list_index = -1;
     if (list_index == s_want && (list_index < 0 || card_mode == s_want_card))
@@ -518,16 +564,21 @@ void preview_want_ex(const Entry *e, int list_index, int card_mode)
             return;
         s_quit = 0;
         s_lock = sceKernelCreateSema("psp5_preview", 0, 1, 1, NULL);
-        s_thread = s_lock >= 0 ? sceKernelCreateThread("psp5_preview", control_thread, 0x30, STACK,
-                                                        PSP_THREAD_ATTR_USER, NULL) : -1;
+        s_frame_lock = sceKernelCreateSema("psp5_pframe", 0, 1, 1, NULL);
+        s_thread = (s_lock >= 0 && s_frame_lock >= 0)
+                   ? sceKernelCreateThread("psp5_preview", control_thread, 0x30, STACK,
+                                           PSP_THREAD_ATTR_USER, NULL)
+                   : -1;
         if (s_thread >= 0 && sceKernelStartThread(s_thread, 0, NULL) < 0) {
             sceKernelDeleteThread(s_thread);
             s_thread = -1;
         }
         if (s_thread < 0) {
+            if (s_frame_lock >= 0)
+                sceKernelDeleteSema(s_frame_lock);
             if (s_lock >= 0)
                 sceKernelDeleteSema(s_lock);
-            s_lock = -1;
+            s_frame_lock = s_lock = -1;
             return;
         }
     }
@@ -556,24 +607,26 @@ void preview_pause(int paused)
 
 Texture *preview_frame(int list_index)
 {
-    int shown = s_shown;
-    if (list_index < 0 || list_index != s_frame_for || shown < 0)
-        return NULL;
-    return s_tex[shown];
+    return preview_frame_sub(list_index, NULL, NULL, NULL, NULL);
 }
 
 Texture *preview_frame_sub(int list_index, int *sx, int *sy, int *sw, int *sh)
 {
+    if (list_index < 0)
+        return NULL;
+    Texture *t = NULL;
+    if (s_frame_lock >= 0)
+        sceKernelWaitSema(s_frame_lock, 1, NULL);
     int shown = s_shown;
-    if (list_index < 0 || list_index != s_frame_for || shown < 0)
-        return NULL;
-    Texture *t = s_tex[shown];
-    if (!t)
-        return NULL;
-    if (sx) *sx = s_sub_x;
-    if (sy) *sy = s_sub_y;
-    if (sw) *sw = s_sub_w;
-    if (sh) *sh = s_sub_h;
+    if (list_index == s_frame_for && shown >= 0 && shown < FRAMES && s_tex[shown]) {
+        t = s_tex[shown];
+        if (sx) *sx = s_sub_x;
+        if (sy) *sy = s_sub_y;
+        if (sw) *sw = s_sub_w;
+        if (sh) *sh = s_sub_h;
+    }
+    if (s_frame_lock >= 0)
+        sceKernelSignalSema(s_frame_lock, 1);
     return t;
 }
 
@@ -585,6 +638,11 @@ void preview_stop(void)
         sceKernelDeleteThread(s_thread);
         s_thread = -1;
         unload_modules();
+    }
+    flush_retired_main();
+    if (s_frame_lock >= 0) {
+        sceKernelDeleteSema(s_frame_lock);
+        s_frame_lock = -1;
     }
     if (s_lock >= 0) {
         sceKernelDeleteSema(s_lock);

@@ -135,13 +135,41 @@ static struct {
 /* --- Background size measurement thread --- */
 static struct {
     SceUID thread;
+    SceUID lock;
     volatile int cancel;
     volatile int running;
     volatile int prio_idx;
     volatile int updated;
     u64 walk_bytes;
     u32 walk_files;
-} BG = { .thread = -1, .prio_idx = -1 };
+} BG = { .thread = -1, .lock = -1, .prio_idx = -1 };
+
+static void measure_lock(void)
+{
+    if (BG.lock >= 0)
+        sceKernelWaitSema(BG.lock, 1, NULL);
+}
+
+static void measure_unlock(void)
+{
+    if (BG.lock >= 0)
+        sceKernelSignalSema(BG.lock, 1);
+}
+
+static void entry_measure_snapshot(int idx, int *measured, u64 *size_bytes, u32 *file_count, u8 *status)
+{
+    measure_lock();
+    const SaveEntry *e = &s_all[idx];
+    if (measured)
+        *measured = e->measured;
+    if (size_bytes)
+        *size_bytes = e->size_bytes;
+    if (file_count)
+        *file_count = e->file_count;
+    if (status)
+        *status = e->status;
+    measure_unlock();
+}
 
 static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
 static u32 fade(u32 c, float a) { return COLOR_ALPHA(c, (int)(((c >> 24) & 0xFF) * clampf(a, 0, 1))); }
@@ -308,9 +336,13 @@ static void measure_walk(const char *path, int depth)
 static int measure_thread(SceSize args, void *argp)
 {
     while (!BG.cancel) {
-        int idx = BG.prio_idx;
-        if (idx < 0 || idx >= s_all_n || s_all[idx].deleted || s_all[idx].measured) {
-            idx = -1;
+        int idx = -1;
+        char path[MAX_PATH_LEN];
+        measure_lock();
+        int prio = BG.prio_idx;
+        if (prio >= 0 && prio < s_all_n && !s_all[prio].deleted && !s_all[prio].measured) {
+            idx = prio;
+        } else {
             for (int i = 0; i < s_all_n; i++) {
                 if (!s_all[i].deleted && !s_all[i].measured) {
                     idx = i;
@@ -318,22 +350,29 @@ static int measure_thread(SceSize args, void *argp)
                 }
             }
         }
+        if (idx >= 0)
+            snprintf(path, sizeof(path), "%s", s_all[idx].path);
+        measure_unlock();
         if (idx < 0)
             break;
 
         BG.walk_bytes = 0;
         BG.walk_files = 0;
-        measure_walk(s_all[idx].path, 0);
+        measure_walk(path, 0);
         if (BG.cancel)
             break;
 
-        s_all[idx].size_bytes = BG.walk_bytes;
-        s_all[idx].file_count = BG.walk_files;
-        if (s_all[idx].status == SAVE_OK && BG.walk_files == 0)
-            s_all[idx].status = SAVE_INCOMPLETE;
-        __asm__ volatile("" ::: "memory");
-        s_all[idx].measured = 1;
-        BG.updated = 1;
+        measure_lock();
+        if (!BG.cancel && idx < s_all_n) {
+            s_all[idx].size_bytes = BG.walk_bytes;
+            s_all[idx].file_count = BG.walk_files;
+            if (s_all[idx].status == SAVE_OK && BG.walk_files == 0)
+                s_all[idx].status = SAVE_INCOMPLETE;
+            __sync_synchronize();
+            s_all[idx].measured = 1;
+            BG.updated = 1;
+        }
+        measure_unlock();
     }
     BG.running = 0;
     return 0;
@@ -650,6 +689,13 @@ static int matches_game_filter(const SaveEntry *e, const char *game_id)
     return 0;
 }
 
+typedef struct {
+    u8 measured;
+    u64 size_bytes;
+} SaveSizeSnap;
+
+static const SaveSizeSnap *s_sort_snap;
+
 static int cmp_save_idx(const void *a, const void *b)
 {
     int ia = *(const int *)a;
@@ -660,11 +706,13 @@ static int cmp_save_idx(const void *a, const void *b)
     if (S.sort_mode == SAVE_SORT_DATE) {
         if (x->mtime != y->mtime)
             return x->mtime > y->mtime ? -1 : 1;
-    } else if (S.sort_mode == SAVE_SORT_SIZE) {
-        if (x->measured != y->measured)
-            return x->measured ? -1 : 1;
-        if (x->measured && y->measured && x->size_bytes != y->size_bytes)
-            return x->size_bytes > y->size_bytes ? -1 : 1;
+    } else if (S.sort_mode == SAVE_SORT_SIZE && s_sort_snap) {
+        const SaveSizeSnap *sx = &s_sort_snap[ia];
+        const SaveSizeSnap *sy = &s_sort_snap[ib];
+        if (sx->measured != sy->measured)
+            return sx->measured ? -1 : 1;
+        if (sx->measured && sy->measured && sx->size_bytes != sy->size_bytes)
+            return sx->size_bytes > sy->size_bytes ? -1 : 1;
     }
 
     int c = strcasecmp(x->game_title, y->game_title);
@@ -695,8 +743,24 @@ static void rebuild_view(int keep_all_idx, int fallback_sel)
                 continue;
             s_view[s_view_n++] = i;
         }
-        if (s_view_n > 1)
+        if (s_view_n > 1) {
+            SaveSizeSnap *snap = NULL;
+            if (S.sort_mode == SAVE_SORT_SIZE && s_all_n > 0) {
+                snap = malloc((size_t)s_all_n * sizeof(*snap));
+                if (snap) {
+                    measure_lock();
+                    for (int i = 0; i < s_all_n; i++) {
+                        snap[i].measured = s_all[i].measured;
+                        snap[i].size_bytes = s_all[i].size_bytes;
+                    }
+                    measure_unlock();
+                }
+            }
+            s_sort_snap = snap;
             qsort(s_view, s_view_n, sizeof(int), cmp_save_idx);
+            s_sort_snap = NULL;
+            free(snap);
+        }
     }
 
     int new_sel = fallback_sel < s_view_n ? fallback_sel : s_view_n - 1;
@@ -873,16 +937,21 @@ static void build_details(int all_idx)
     add_det_row(L(S_I_MODIFIED), date_buf, 0);
 
     char sz_buf[32], fc_buf[24];
-    if (e->measured) {
-        fmt_size(sz_buf, sizeof(sz_buf), e->size_bytes);
-        snprintf(fc_buf, sizeof(fc_buf), "%u", (unsigned)e->file_count);
+    int measured = 0;
+    u64 size_bytes = 0;
+    u32 file_count = 0;
+    u8 status = e->status;
+    entry_measure_snapshot(all_idx, &measured, &size_bytes, &file_count, &status);
+    if (measured) {
+        fmt_size(sz_buf, sizeof(sz_buf), size_bytes);
+        snprintf(fc_buf, sizeof(fc_buf), "%u", (unsigned)file_count);
     } else {
         snprintf(sz_buf, sizeof(sz_buf), "%s", L(S_SD_CALCULATING));
         snprintf(fc_buf, sizeof(fc_buf), "%s", L(S_SD_CALCULATING));
     }
     add_det_row(L(S_I_SIZE), sz_buf, 0);
     add_det_row(L(S_SD_FILES), fc_buf, 0);
-    add_det_row(L(S_SD_STATUS), status_text(e->status), 1);
+    add_det_row(L(S_SD_STATUS), status_text(status), 1);
 
     if (e->detail[0]) {
         char lines[4][96];
@@ -903,6 +972,8 @@ static void build_details(int all_idx)
 void savedata_open(const char *filter_game_id, const char *filter_game_title, int confirm_circle)
 {
     measure_stop();
+    if (BG.lock < 0)
+        BG.lock = sceKernelCreateSema("psp5_savelk", 0, 1, 1, NULL);
     icon_cache_clear();
     memset(&S, 0, sizeof(S));
     S.confirm_circle = confirm_circle;
@@ -929,6 +1000,10 @@ void savedata_open(const char *filter_game_id, const char *filter_game_title, in
 void savedata_close(void)
 {
     measure_stop();
+    if (BG.lock >= 0) {
+        sceKernelDeleteSema(BG.lock);
+        BG.lock = -1;
+    }
     icon_cache_clear();
     free(s_view);
     s_view = NULL;
@@ -1408,15 +1483,20 @@ static void draw_list_view(const Theme *th, float a, float slide)
         u32 main_c = fade(sel ? THEME_INK(th, sel_ink, TEXT_MAIN) : THEME_INK(th, text, TEXT_MAIN), ra);
         u32 dim_c = fade(sel ? THEME_INK(th, sel_ink, TEXT_DIM) : THEME_INK(th, text_dim, TEXT_DIM), ra);
 
+        int measured = 0;
+        u64 size_bytes = 0;
+        u8 status = e->status;
+        entry_measure_snapshot(s_view[i], &measured, &size_bytes, NULL, &status);
+
         float text_x = LIST_X + 12.0f + slide * 0.5f;
         float pad_r = (s_view_n > LIST_ROWS) ? 14.0f : 12.0f;
         float right_x = LIST_X + LIST_W - pad_r;
         float badge_w = 0.0f;
-        if (e->status != SAVE_OK) {
-            const char *st = status_text(e->status);
+        if (status != SAVE_OK) {
+            const char *st = status_text(status);
             badge_w = text_width(0.40f, 1, st) + 8.0f;
             draw_status_badge(th, right_x - badge_w, y + 5.0f, badge_w, 12.0f, 4.0f,
-                              0.40f, 9.0f, e->status, sel, ra);
+                              0.40f, 9.0f, status, sel, ra);
             badge_w += 6.0f;
         }
 
@@ -1425,8 +1505,8 @@ static void draw_list_view(const Theme *th, float a, float slide)
         text_draw(text_x, y + 14.5f, 0.54f, 0, main_c, ALIGN_LEFT, line1);
 
         char sz[24] = "...";
-        if (e->measured)
-            fmt_size(sz, sizeof(sz), e->size_bytes);
+        if (measured)
+            fmt_size(sz, sizeof(sz), size_bytes);
         float sz_w = text_width(0.45f, 0, sz);
         text_draw(right_x, y + 27.5f, 0.45f, 0, dim_c, ALIGN_RIGHT, sz);
 
@@ -1474,10 +1554,14 @@ static void draw_list_view(const Theme *th, float a, float slide)
     py += 13.0f;
 
     char dt_buf[32] = "-", sz_buf[24];
+    int cur_measured = 0;
+    u64 cur_size = 0;
+    u8 cur_status = cur->status;
+    entry_measure_snapshot(sel_all, &cur_measured, &cur_size, NULL, &cur_status);
     if (cur->mtime)
         dt_text_stored(dt_buf, sizeof(dt_buf), cur->mtime);
-    if (cur->measured)
-        fmt_size(sz_buf, sizeof(sz_buf), cur->size_bytes);
+    if (cur_measured)
+        fmt_size(sz_buf, sizeof(sz_buf), cur_size);
     else
         snprintf(sz_buf, sizeof(sz_buf), "...");
     char meta_line[64];
@@ -1485,11 +1569,11 @@ static void draw_list_view(const Theme *th, float a, float slide)
     text_ellipsis(tbuf, sizeof(tbuf), meta_line, 0.44f, pw);
     text_draw(px, py, 0.44f, 0, dim_c, ALIGN_LEFT, tbuf);
 
-    if (cur->status != SAVE_OK) {
-        const char *st = status_text(cur->status);
+    if (cur_status != SAVE_OK) {
+        const char *st = status_text(cur_status);
         float sw = text_width(0.46f, 1, st) + 12.0f;
         draw_status_badge(th, px, PREV_Y + PREV_H - 22.0f, sw, 14.0f, 5.0f,
-                          0.46f, 10.0f, cur->status, 0, a);
+                          0.46f, 10.0f, cur_status, 0, a);
     } else {
         const char *loc = L(cur->storage == SAVE_DEV_EF0 ? S_F_INTERNAL : S_F_MS);
         text_draw(px, PREV_Y + PREV_H - 12.0f, 0.44f, 0, dim_c, ALIGN_LEFT, loc);

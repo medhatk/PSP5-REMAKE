@@ -1,4 +1,5 @@
 /* psp5 authentic – an MP4 file read for playback (see mp4.h) */
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -74,7 +75,7 @@ static int handler_of(const uint8_t *mdia, long size)
     /* hdlr is a child of mdia: version/flags 4, pre_defined 4, handler_type 4 */
     while (size >= 8) {
         uint32_t sz = be32(mdia), type = be32(mdia + 4);
-        if (sz < 8 || (long)sz > size)
+        if (sz < 8 || (uint64_t)sz > (uint64_t)size)
             return 0;
         if (type == 0x68646c72 && sz >= 20) /* hdlr */
             return (int)be32(mdia + 16);
@@ -100,8 +101,10 @@ static int desc_len(const uint8_t *p, long avail, int *used)
 }
 
 /* the descriptors of an esds box (ES_Descriptor 3 holds DecoderConfigDescriptor 4, which holds DecoderSpecificInfo 5: for AAC (object type 0x40) that is the AudioSpecificConfig) */
-static void parse_desc(Track *t, const uint8_t *p, long size)
+static void parse_desc(Track *t, const uint8_t *p, long size, int depth)
 {
+    if (depth > 8)
+        return;
     while (size >= 2) {
         int tag = p[0], used;
         int len = desc_len(p + 1, size - 1, &used);
@@ -118,11 +121,11 @@ static void parse_desc(Track *t, const uint8_t *p, long size)
                 if ((fl & 0x20) && skip + 2 <= len)
                     skip += 2;
                 if (skip < len)
-                    parse_desc(t, body + skip, len - skip);
+                    parse_desc(t, body + skip, len - skip, depth + 1);
             }
         } else if (tag == 0x04) { /* object type 1, stream type 1, buffer 3, max rate 4, average rate 4, then the descriptors inside */
             if (len > 13 && body[0] == 0x40)
-                parse_desc(t, body + 13, len - 13);
+                parse_desc(t, body + 13, len - 13, depth + 1);
         } else if (tag == 0x05) {
             if (len >= 2 && !t->asc) {
                 t->asc = body;
@@ -137,7 +140,7 @@ static void parse_desc(Track *t, const uint8_t *p, long size)
 static void parse_esds(Track *t, const uint8_t *p, long size)
 {
     if (size > 4)
-        parse_desc(t, p + 4, size - 4); /* (version and flags first) */
+        parse_desc(t, p + 4, size - 4, 0); /* (version and flags first) */
 }
 
 static void stbl_box(Mp4 *m, Track *t, uint32_t type, const uint8_t *b, long size, int depth)
@@ -147,7 +150,7 @@ static void stbl_box(Mp4 *m, Track *t, uint32_t type, const uint8_t *b, long siz
         if (size >= 16 && be32(b + 4) >= 1) {
             const uint8_t *e = b + 8;
             uint32_t esz = be32(e), etype = be32(e + 4);
-            if (esz < 16 || (long)esz > size - 8)
+            if (esz < 16 || (uint64_t)esz > (uint64_t)(size - 8))
                 break;
             if (etype == 0x61766331 || etype == 0x61766333) { /* avc1, avc3: 78 bytes of visual sample entry, then the boxes */
                 if (esz >= 86) {
@@ -157,7 +160,7 @@ static void stbl_box(Mp4 *m, Track *t, uint32_t type, const uint8_t *b, long siz
                     long left = (long)esz - 8 - 78;
                     while (left >= 8) {
                         uint32_t csz = be32(c), ctype = be32(c + 4);
-                        if (csz < 8 || (long)csz > left)
+                        if (csz < 8 || (uint64_t)csz > (uint64_t)left)
                             break;
                         if (ctype == 0x61766343) { /* avcC */
                             t->avcc = c + 8;
@@ -175,10 +178,10 @@ static void stbl_box(Mp4 *m, Track *t, uint32_t type, const uint8_t *b, long siz
                     long left = (long)esz - 8 - 28;
                     while (left >= 8) {
                         uint32_t csz = be32(c), ctype = be32(c + 4);
-                        if (csz < 8 || (long)csz > left)
+                        if (csz < 8 || (uint64_t)csz > (uint64_t)left)
                             break;
                         if (ctype == 0x65736473) /* esds */
-                            parse_esds(t, c + 8, csz - 8);
+                            parse_esds(t, c + 8, (long)(csz - 8));
                         c += csz;
                         left -= (long)csz;
                     }
@@ -299,43 +302,48 @@ static void moov_box(Mp4 *m, Track *t, uint32_t type, const uint8_t *b, long siz
 static int load_moov(Mp4 *m)
 {
     uint8_t h[16];
-    long pos = 0;
-    fseek(m->fp, 0, SEEK_END);
+    uint64_t pos = 0;
+    if (fseek(m->fp, 0, SEEK_END) != 0)
+        return 0;
     long end = ftell(m->fp);
-    for (int guard = 0; guard < 64 && pos + 8 <= end; guard++) {
-        fseek(m->fp, pos, SEEK_SET);
+    if (end < 8)
+        return 0;
+    uint64_t uend = (uint64_t)end;
+    for (int guard = 0; guard < 64 && pos <= uend - 8; guard++) {
+        if (pos > (uint64_t)LONG_MAX || fseek(m->fp, (long)pos, SEEK_SET) != 0)
+            return 0;
         if (fread(h, 1, 8, m->fp) != 8)
             return 0;
         uint64_t sz = be32(h);
         uint32_t type = be32(h + 4);
-        long hdr = 8;
+        uint64_t hdr = 8;
         if (sz == 1) {
             if (fread(h + 8, 1, 8, m->fp) != 8)
                 return 0;
             sz = be64(h + 8);
             hdr = 16;
         } else if (sz == 0) {
-            sz = (uint64_t)(end - pos);
+            sz = uend - pos;
         }
-        if (sz < (uint64_t)hdr || pos + (long)sz > end)
+        if (sz < hdr || sz > uend - pos)
             return 0;
         if (type == 0x6d6f6f76) { /* moov */
-            long body = (long)sz - hdr;
-            if (body <= 0 || body > MAX_MOOV)
+            uint64_t body = sz - hdr;
+            if (body == 0 || body > (uint64_t)MAX_MOOV)
                 return 0;
             m->moov = malloc((size_t)body);
             if (!m->moov)
                 return 0;
-            fseek(m->fp, pos + hdr, SEEK_SET);
-            if (fread(m->moov, 1, (size_t)body, m->fp) != (size_t)body) {
+            if (pos + hdr > (uint64_t)LONG_MAX || fseek(m->fp, (long)(pos + hdr), SEEK_SET) != 0 ||
+                fread(m->moov, 1, (size_t)body, m->fp) != (size_t)body) {
                 free(m->moov);
                 m->moov = NULL;
                 return 0;
             }
-            m->moov_size = body;
+            m->moov_size = (long)body;
             return 1;
         }
-        pos += (long)sz;
+        pos += sz;
     }
     return 0;
 }

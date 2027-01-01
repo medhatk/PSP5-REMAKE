@@ -138,6 +138,54 @@ static void build_home_cfg(HomeThemeConfig *c)
     c->checksum = home_cfg_hash(c);
 }
 
+static int write_file_atomic(const char *path, const void *data, int len)
+{
+    char tmp[112], bak[112];
+    int nt = snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    int nb = snprintf(bak, sizeof(bak), "%s.bak", path);
+    if (nt < 0 || nt >= (int)sizeof(tmp) || nb < 0 || nb >= (int)sizeof(bak))
+        return 0;
+
+    SceUID fd = sceIoOpen(tmp, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
+    if (fd < 0)
+        return 0;
+
+    const unsigned char *p = data;
+    int off = 0, ok = 1;
+    while (off < len) {
+        int wr = sceIoWrite(fd, p + off, len - off);
+        if (wr <= 0) {
+            ok = 0;
+            break;
+        }
+        off += wr;
+    }
+    sceIoClose(fd);
+    if (!ok) {
+        sceIoRemove(tmp);
+        return 0;
+    }
+
+    SceIoStat st;
+    int existed = sceIoGetstat(path, &st) >= 0;
+    if (existed) {
+        sceIoRemove(bak);
+        if (sceIoRename(path, bak) < 0) {
+            sceIoRemove(tmp);
+            return 0;
+        }
+    }
+    if (sceIoRename(tmp, path) < 0) {
+        if (existed)
+            sceIoRename(bak, path);
+        sceIoRemove(tmp);
+        return 0;
+    }
+    if (existed)
+        sceIoRemove(bak);
+    return 1;
+}
+
 void homeplugin_write_cfg(void)
 {
     HomeThemeConfig cfg;
@@ -153,14 +201,9 @@ void homeplugin_write_cfg(void)
     }
 
     sceIoMkdir(PSP5_DATA_DIR, 0777);
-    SceUID fd = sceIoOpen(path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
-    if (fd >= 0) {
-        int wr = sceIoWrite(fd, &cfg, sizeof(cfg));
-        sceIoClose(fd);
-        if (wr == (int)sizeof(cfg)) {
-            s_last_cfg_hash = cfg.checksum;
-            s_has_cfg_hash = 1;
-        }
+    if (write_file_atomic(path, &cfg, (int)sizeof(cfg))) {
+        s_last_cfg_hash = cfg.checksum;
+        s_has_cfg_hash = 1;
     }
 }
 
@@ -200,24 +243,7 @@ int homeplugin_deploy_prx(void)
         return 1;
 
     sceIoMkdir(PSP5_DATA_DIR, 0777);
-    SceUID fd = sceIoOpen(path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
-    if (fd < 0)
-        return 0;
-
-    int remaining = (int)PSP5_HOME_PRX_SIZE;
-    int off = 0;
-    int ok = 1;
-    while (remaining > 0) {
-        int wr = sceIoWrite(fd, PSP5_HOME_PRX + off, remaining);
-        if (wr <= 0) {
-            ok = 0;
-            break;
-        }
-        off += wr;
-        remaining -= wr;
-    }
-    sceIoClose(fd);
-    return ok;
+    return write_file_atomic(path, PSP5_HOME_PRX, (int)PSP5_HOME_PRX_SIZE);
 }
 
 int homeplugin_is_enabled(void)
@@ -250,7 +276,8 @@ void homeplugin_sync(void)
     if (enabled) {
         char prx_path[96];
         snprintf(prx_path, sizeof(prx_path), "%s/%s", PSP5_DATA_DIR, HOME_PRX_FILENAME);
-        homeplugin_deploy_prx();
+        if (!homeplugin_deploy_prx())
+            return;
         homeplugin_write_cfg();
         plugins_set_entry(sys_ark_dir(), "game", prx_path, 1);
     }

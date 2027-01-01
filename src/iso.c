@@ -15,18 +15,20 @@
  * fungerar även utan CFW (PPSSPP). Returnerar antal dekomprimerade byte. */
 int zlib_inflate(void *dst, int dst_len, void *src)
 {
+    if (!dst || !src || dst_len <= 0)
+        return -1;
     z_stream s;
     memset(&s, 0, sizeof(s));
     if (inflateInit2(&s, -15) != Z_OK)
         return -1;
     s.next_in = src;
-    s.avail_in = dst_len + 1024; /* ett block är aldrig större än okomprimerat + marginal */
+    s.avail_in = (uInt)dst_len; /* ett CSO-komprimerat block är aldrig större än ett okomprimerat block */
     s.next_out = dst;
-    s.avail_out = dst_len;
+    s.avail_out = (uInt)dst_len;
     int ret = inflate(&s, Z_FINISH);
-    int out = dst_len - s.avail_out;
+    int out = dst_len - (int)s.avail_out;
     inflateEnd(&s);
-    return (ret == Z_STREAM_END || ret == Z_OK || ret == Z_BUF_ERROR) ? out : -1;
+    return (ret == Z_STREAM_END || (ret == Z_BUF_ERROR && s.avail_out == 0)) ? out : -1;
 }
 
 /* JSO (LZO) stöds inte – vi skannar bara iso/cso/zso. */
@@ -38,7 +40,8 @@ int lzo1x_decompress(const void *src, unsigned src_len, void *dst, unsigned *dst
 static int read_raw(void *arg, void *buf, uint32_t size, uint32_t offset)
 {
     SceUID fd = (SceUID)arg;
-    sceIoLseek32(fd, offset, PSP_SEEK_SET);
+    if (sceIoLseek(fd, (SceOff)offset, PSP_SEEK_SET) < 0)
+        return -1;
     return sceIoRead(fd, buf, size);
 }
 
@@ -98,9 +101,16 @@ static int find_in_dir(IsoReader *r, u32 dir_lba, u32 dir_size, const char *name
 static int find_dir_sector(IsoReader *r, u8 *sector, u32 dir_lba, u32 dir_size, const char *name, IsoFile *out)
 {
     int name_len = strlen(name);
+    if (dir_size == 0)
+        return 0;
+    if (dir_size > 16u * 1024u * 1024u)
+        dir_size = 16u * 1024u * 1024u;
+    u32 n_sec = (dir_size + SECTOR - 1) / SECTOR;
 
-    for (u32 pos = 0; pos < dir_size; pos += SECTOR) {
-        if (iso_read(r, sector, SECTOR, dir_lba * SECTOR + pos) != SECTOR)
+    for (u32 s = 0; s < n_sec; s++) {
+        if (dir_lba > 0xFFFFFFFFu / SECTOR - s)
+            return 0;
+        if (iso_read(r, sector, SECTOR, (dir_lba + s) * SECTOR) != SECTOR)
             return 0;
 
         for (u32 i = 0; i < SECTOR;) {
@@ -122,7 +132,10 @@ static int find_dir_sector(IsoReader *r, u8 *sector, u32 dir_lba, u32 dir_size, 
                 len -= 2;
 
             if (len == name_len && strncasecmp(id, name, len) == 0) {
-                out->offset = le32(rec + 2) * SECTOR;
+                u32 lba = le32(rec + 2);
+                if (lba > 0xFFFFFFFFu / SECTOR)
+                    return 0;
+                out->offset = lba * SECTOR;
                 out->size = le32(rec + 10);
                 return 1;
             }
@@ -141,7 +154,10 @@ int iso_find(IsoReader *r, const char *path, IsoFile *out)
         return 0;
 
     /* rotkatalogens post ligger på offset 156 i PVD */
-    IsoFile cur = { le32(pvd + 156 + 2) * SECTOR, le32(pvd + 156 + 10) };
+    u32 root_lba = le32(pvd + 156 + 2);
+    if (root_lba > 0xFFFFFFFFu / SECTOR)
+        return 0;
+    IsoFile cur = { root_lba * SECTOR, le32(pvd + 156 + 10) };
 
     char part[64];
     const char *p = path;

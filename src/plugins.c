@@ -11,20 +11,113 @@
 #include "system.h"
 
 #define MAX_FILES 3
-#define MAX_LINES 96
+#define MAX_PLUGIN_FILE_BYTES (256 * 1024)
 #define LINE_LEN 192
 
 typedef struct {
     char path[160];
-    char lines[MAX_LINES][LINE_LEN];
+    char **lines;
     int count;
+    int cap;
     int dirty;
+    int truncated;
 } PluginFile;
 
 static PluginFile s_files[MAX_FILES];
 static int s_file_count;
 static Plugin s_plugins[MAX_PLUGINS];
 static int s_count;
+
+static void free_file(PluginFile *f)
+{
+    for (int i = 0; i < f->count; i++)
+        free(f->lines[i]);
+    free(f->lines);
+    f->lines = NULL;
+    f->count = f->cap = f->dirty = f->truncated = 0;
+}
+
+static void free_all_files(void)
+{
+    for (int i = 0; i < s_file_count; i++)
+        free_file(&s_files[i]);
+    s_file_count = 0;
+}
+
+static int file_push_line(PluginFile *f, const char *s, int len)
+{
+    if (f->count == f->cap) {
+        int ncap = f->cap ? f->cap * 2 : 32;
+        char **grown = realloc(f->lines, (size_t)ncap * sizeof(*grown));
+        if (!grown) {
+            f->truncated = 1;
+            return 0;
+        }
+        f->lines = grown;
+        f->cap = ncap;
+    }
+    char *copy = malloc((size_t)len + 1u);
+    if (!copy) {
+        f->truncated = 1;
+        return 0;
+    }
+    if (len > 0)
+        memcpy(copy, s, (size_t)len);
+    copy[len] = 0;
+    f->lines[f->count++] = copy;
+    return 1;
+}
+
+static int write_all(SceUID fd, const void *data, int len)
+{
+    const unsigned char *p = data;
+    int off = 0;
+    while (off < len) {
+        int wr = sceIoWrite(fd, p + off, len - off);
+        if (wr <= 0)
+            return 0;
+        off += wr;
+    }
+    return 1;
+}
+
+static int atomic_write_file(const char *path, const void *data, int len)
+{
+    char tmp[224], bak[224];
+    int nt = snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    int nb = snprintf(bak, sizeof(bak), "%s.bak", path);
+    if (nt < 0 || nt >= (int)sizeof(tmp) || nb < 0 || nb >= (int)sizeof(bak))
+        return 0;
+
+    SceUID fd = sceIoOpen(tmp, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
+    if (fd < 0)
+        return 0;
+    int ok = write_all(fd, data, len);
+    sceIoClose(fd);
+    if (!ok) {
+        sceIoRemove(tmp);
+        return 0;
+    }
+
+    SceIoStat st;
+    int existed = sceIoGetstat(path, &st) >= 0;
+    if (existed) {
+        sceIoRemove(bak);
+        if (sceIoRename(path, bak) < 0) {
+            sceIoRemove(tmp);
+            return 0;
+        }
+    }
+    if (sceIoRename(tmp, path) < 0) {
+        if (existed)
+            sceIoRename(bak, path);
+        sceIoRemove(tmp);
+        return 0;
+    }
+    if (existed)
+        sceIoRemove(bak);
+    return 1;
+}
 
 static char *trim(char *s)
 {
@@ -69,28 +162,45 @@ static void load_file(const char *path)
     SceUID fd = sceIoOpen(path, PSP_O_RDONLY, 0);
     if (fd < 0)
         return;
-    static char buf[MAX_LINES * LINE_LEN];
-    int len = sceIoRead(fd, buf, sizeof(buf) - 1);
-    sceIoClose(fd);
-    if (len < 0)
+    int size = sceIoLseek32(fd, 0, PSP_SEEK_END);
+    if (size < 0 || size > MAX_PLUGIN_FILE_BYTES || sceIoLseek32(fd, 0, PSP_SEEK_SET) != 0) {
+        sceIoClose(fd);
         return;
+    }
+    char *buf = malloc((size_t)size + 1u);
+    if (!buf) {
+        sceIoClose(fd);
+        return;
+    }
+    int len = 0;
+    while (len < size) {
+        int r = sceIoRead(fd, buf + len, size - len);
+        if (r <= 0)
+            break;
+        len += r;
+    }
+    sceIoClose(fd);
     buf[len] = 0;
 
     PluginFile *f = &s_files[s_file_count];
     memset(f, 0, sizeof(*f));
     snprintf(f->path, sizeof(f->path), "%s", path);
+    if (len != size)
+        f->truncated = 1;
     /* behåll alla rader, även tomma, så att filen skrivs tillbaka likadan */
     char *p = buf;
-    while (*p && f->count < MAX_LINES) {
+    while (*p) {
         char *nl = strchr(p, '\n');
-        int l = nl ? nl - p : (int)strlen(p);
+        int l = nl ? (int)(nl - p) : (int)strlen(p);
         if (l > 0 && p[l - 1] == '\r')
             l--;
-        snprintf(f->lines[f->count++], LINE_LEN, "%.*s", l, p);
+        if (!file_push_line(f, p, l))
+            break;
         if (!nl)
             break;
         p = nl + 1;
     }
+    free(buf);
     int file = s_file_count++;
     for (int i = 0; i < f->count; i++)
         parse_line(file, i);
@@ -99,7 +209,8 @@ static void load_file(const char *path)
 int plugins_load(const char *ark_dir)
 {
     char path[200];
-    s_file_count = s_count = 0;
+    free_all_files();
+    s_count = 0;
     snprintf(path, sizeof(path), "%sPLUGINS.TXT", ark_dir);
     load_file(path);
     /* Läs även både ms0:/SEPLUGINS och ef0:/SEPLUGINS (PSP Go, issue #21).
@@ -128,13 +239,20 @@ static void apply(const Plugin *pl)
     char *comma = strrchr(line, ',');
     if (!comma)
         return;
-    char want[8];
-    snprintf(want, sizeof(want), "%s", pl->on ? "on" : "off");
+    const char *want = pl->on ? "on" : "off";
     char cur[16];
     snprintf(cur, sizeof(cur), "%s", comma + 1);
     if (!strcasecmp(trim(cur), want))
         return;
-    snprintf(comma, LINE_LEN - (comma - line), ", %s", want);
+    size_t prefix = (size_t)(comma - line);
+    size_t nlen = prefix + 2u + strlen(want);
+    char *nl = malloc(nlen + 1u);
+    if (!nl)
+        return;
+    memcpy(nl, line, prefix);
+    snprintf(nl + prefix, nlen - prefix + 1u, ", %s", want);
+    free(line);
+    f->lines[pl->line] = nl;
     f->dirty = 1;
 }
 
@@ -147,18 +265,37 @@ int plugins_save(void)
         PluginFile *f = &s_files[i];
         if (!f->dirty)
             continue;
-        SceUID fd = sceIoOpen(f->path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
-        if (fd < 0) {
+        if (f->truncated) {
             ok = 0;
             continue;
         }
+        size_t total = 0;
         for (int l = 0; l < f->count; l++) {
-            sceIoWrite(fd, f->lines[l], strlen(f->lines[l]));
-            if (l < f->count - 1 || f->lines[l][0])
-                sceIoWrite(fd, "\n", 1);
+            size_t ll = strlen(f->lines[l]);
+            total += ll;
+            if (l < f->count - 1 || ll > 0)
+                total += 1u;
         }
-        sceIoClose(fd);
-        f->dirty = 0;
+        char *out = malloc(total ? total : 1u);
+        if (!out) {
+            ok = 0;
+            continue;
+        }
+        size_t pos = 0;
+        for (int l = 0; l < f->count; l++) {
+            size_t ll = strlen(f->lines[l]);
+            if (ll > 0) {
+                memcpy(out + pos, f->lines[l], ll);
+                pos += ll;
+            }
+            if (l < f->count - 1 || ll > 0)
+                out[pos++] = '\n';
+        }
+        if (atomic_write_file(f->path, out, (int)pos))
+            f->dirty = 0;
+        else
+            ok = 0;
+        free(out);
     }
     return ok;
 }
@@ -193,16 +330,28 @@ int plugins_set_entry(const char *ark_dir, const char *runlevel, const char *prx
 
     int found = 0;
     char want_line[LINE_LEN];
-    snprintf(want_line, sizeof(want_line), "%s, %s, %s", runlevel, prx_path, on ? "on" : "off");
+    int wlen = snprintf(want_line, sizeof(want_line), "%s, %s, %s", runlevel, prx_path, on ? "on" : "off");
+    if (wlen < 0 || wlen >= (int)sizeof(want_line))
+        return 0;
     for (int i = 0; i < s_count; i++) {
         if (strcasecmp(s_plugins[i].name, base) != 0)
             continue;
-        found = 1;
-        s_plugins[i].on = on ? 1 : 0;
         PluginFile *f = &s_files[s_plugins[i].file];
-        if (on && strcmp(f->lines[s_plugins[i].line], want_line) != 0) {
-            snprintf(f->lines[s_plugins[i].line], LINE_LEN, "%s", want_line);
-            f->dirty = 1;
+        if (!found) {
+            found = 1;
+            s_plugins[i].on = on ? 1 : 0;
+            if (on && strcmp(f->lines[s_plugins[i].line], want_line) != 0) {
+                char *copy = malloc((size_t)wlen + 1u);
+                if (!copy)
+                    return 0;
+                memcpy(copy, want_line, (size_t)wlen + 1u);
+                free(f->lines[s_plugins[i].line]);
+                f->lines[s_plugins[i].line] = copy;
+                f->dirty = 1;
+            }
+        } else {
+            /* Never leave duplicate active entries for the same PRX across files. */
+            s_plugins[i].on = 0;
         }
     }
     if (found) {
@@ -213,10 +362,15 @@ int plugins_set_entry(const char *ark_dir, const char *runlevel, const char *prx
     if (!on)
         return 1;
 
-    /* Not present yet: append to existing PLUGINS.TXT or create one in ARK dir / SEPLUGINS. */
-    if (s_file_count > 0 && s_files[0].count < MAX_LINES) {
+    /* Not present yet: append to existing PLUGINS.TXT if any was loaded. */
+    if (s_file_count > 0) {
         PluginFile *f = &s_files[0];
-        snprintf(f->lines[f->count++], LINE_LEN, "%s, %s, on", runlevel, prx_path);
+        if (f->truncated)
+            return 0;
+        char line[LINE_LEN];
+        int ll = snprintf(line, sizeof(line), "%s, %s, on", runlevel, prx_path);
+        if (ll < 0 || ll >= (int)sizeof(line) || !file_push_line(f, line, ll))
+            return 0;
         f->dirty = 1;
         int ok = plugins_save();
         plugins_load(ark_dir);
@@ -233,13 +387,16 @@ int plugins_set_entry(const char *ark_dir, const char *runlevel, const char *prx
         snprintf(path, sizeof(path), "%s/PLUGINS.TXT", se_dir);
     }
 
+    /* Never overwrite an existing PLUGINS.TXT that failed to load earlier. */
+    SceIoStat st;
+    if (sceIoGetstat(path, &st) >= 0)
+        return 0;
+
     char line[LINE_LEN];
     int len = snprintf(line, sizeof(line), "%s, %s, on\n", runlevel, prx_path);
-    SceUID fd = sceIoOpen(path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
-    if (fd < 0)
+    if (len < 0 || len >= (int)sizeof(line))
         return 0;
-    int wr = sceIoWrite(fd, line, len);
-    sceIoClose(fd);
+    int ok = atomic_write_file(path, line, len);
     plugins_load(ark_dir);
-    return wr == len;
+    return ok;
 }

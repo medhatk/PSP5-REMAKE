@@ -842,8 +842,27 @@ int settings_update(const UiInput *in, float dt)
             return SA_CLOSE;
         }
     } else if (!about_page) {
+        if (c->count <= 0) {
+            if (p & (back_btn | PSP_CTRL_LEFT)) {
+                int was_sub = S.subpage != SUB_NONE;
+                if (S.subpage) {
+                    S.subpage = SUB_NONE;
+                    c = active_cat();
+                    sel = active_sel();
+                } else {
+                    S.focus = 0;
+                }
+                S.confirm_item = -1;
+                sound_play(was_sub ? SND_DETAIL_OUT : SND_BACK);
+            } else if (p & PSP_CTRL_TRIANGLE) {
+                sound_play(SND_SIDE_OUT);
+                return SA_CLOSE;
+            }
+        } else {
+        if (*sel < 0 || *sel >= c->count)
+            *sel = 0;
         Item *it = &c->items[*sel];
-        if (move && c->count > 0) {
+        if (move) {
             int next = (*sel + move + c->count) % c->count; /* gå runt i listan (issue #15) */
             if (next != *sel)
                 sound_play(SND_MOVE);
@@ -852,7 +871,7 @@ int settings_update(const UiInput *in, float dt)
             it = &c->items[*sel];
         }
         int change = 0;
-        if (it->type == IT_CHOICE) {
+        if (it->type == IT_CHOICE && it->value && it->nopts > 0) {
             if (p & (PSP_CTRL_RIGHT | ok_btn)) change = 1;
             if (p & PSP_CTRL_LEFT) change = -1;
         }
@@ -883,7 +902,7 @@ int settings_update(const UiInput *in, float dt)
                 mark_dirty(it);
             }
             sound_play(SND_SELECT);
-        } else if ((p & ok_btn) && it->type == IT_TOGGLE) {
+        } else if ((p & ok_btn) && it->type == IT_TOGGLE && it->value) {
             int is_media_sec = it->value == &g_media_music || it->value == &g_media_pictures || it->value == &g_media_videos;
             int media_on = (g_media_music ? 1 : 0) + (g_media_pictures ? 1 : 0) + (g_media_videos ? 1 : 0);
             if (is_media_sec && *it->value && media_on <= 1) {
@@ -956,6 +975,7 @@ int settings_update(const UiInput *in, float dt)
         } else if (p & PSP_CTRL_TRIANGLE) {
             sound_play(SND_SIDE_OUT);
             return SA_CLOSE;
+        }
         }
     } else {
         if (p & back_btn) {

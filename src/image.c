@@ -35,10 +35,10 @@ typedef struct {
 static void png_read_mem(png_structp png, png_bytep dst, png_size_t len)
 {
     PngMem *m = png_get_io_ptr(png);
-    if (m->pos + len > m->size)
+    if (len > m->size - m->pos)
         png_error(png, "eof");
     memcpy(dst, m->data + m->pos, len);
-    m->pos += len;
+    m->pos += (u32)len;
 }
 
 /* Stora PNG-bilder (t.ex. 1080p/4K-skärmdumpar eller bakgrundsbilder i filhanteraren, issue #14)
@@ -217,21 +217,22 @@ static int decode_bmp(const void *data, u32 size, Image *out, u32 max_pixels)
         return 0;
     u32 off = le32(b + 10), dib = le32(b + 14);
     int w = (int)le32(b + 18), h_raw = (int)le32(b + 22);
+    if (h_raw == (-2147483647 - 1))
+        return 0;
     int top_down = h_raw < 0, h = top_down ? -h_raw : h_raw;
     u16 planes = le16(b + 26), bpp = le16(b + 28);
     u32 comp = le32(b + 30);
-    if (dib < 40 || planes != 1 || w <= 0 || h <= 0 || w > MAX_IMAGE_DIM || h > MAX_IMAGE_DIM ||
+    if (dib < 40 || 14ULL + (u64)dib > (u64)size || planes != 1 || w <= 0 || h <= 0 || w > MAX_IMAGE_DIM || h > MAX_IMAGE_DIM ||
         (u64)w * (u64)h > MAX_IMAGE_RAW_PIXELS || off >= size)
         return 0;
     if ((comp != 0 && comp != 3) || (bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32))
         return 0;
     u32 row_bytes = ((u32)w * bpp + 31) / 32 * 4;
-    if (off + (u64)row_bytes * h > size)
+    if ((u64)off + (u64)row_bytes * (u64)h > (u64)size)
+        return 0;
+    if (bpp == 8 && 14ULL + (u64)dib + 256ULL * 4ULL > (u64)size)
         return 0;
     const u8 *pal = b + 14 + dib;
-    u32 pal_end = 14 + dib + 256 * 4;
-    if (bpp == 8 && pal_end > size)
-        return 0;
 
     int step = 1;
     while ((u64)(w / step) * (u64)(h / step) > max_pixels)
@@ -483,11 +484,11 @@ Texture *ntx_load(const char *path)
                 memcpy((u8 *)t->data + bytes, (u8 *)t->data + bytes - t->stride * bpp, t->stride * bpp);
                 tex_flush(t);
             } else {
-                tex_free(t);
+                tex_free_bg(t);
                 t = NULL;
             }
         } else {
-            tex_free(t);
+            tex_free_bg(t);
             t = NULL;
         }
     }

@@ -390,7 +390,7 @@ static void luma_qpel(const uint8_t *src, int ss, uint8_t *dst, int ds, int w, i
 {
     if (!fx && !fy) { /* whole pixels: rows copied (with the size known, so that no call is made) */
         if (w == 16)
-            for (int y = 0; y < 16; y++)
+            for (int y = 0; y < h; y++)
                 memcpy(dst + y * ds, src + y * ss, 16);
         else if (w == 8)
             for (int y = 0; y < h; y++)

@@ -78,6 +78,14 @@ void tex_free(Texture *t)
     free(t);
 }
 
+void tex_free_bg(Texture *t)
+{
+    if (!t)
+        return;
+    free(t->data);
+    free(t);
+}
+
 void tex_flush(Texture *t)
 {
     int bpp = t->psm == GU_PSM_8888 ? 4 : 2;
@@ -218,6 +226,8 @@ void gfx_abort(void)
 
 static void bind(const Texture *t)
 {
+    if (!t || !t->data)
+        return;
     sceGuEnable(GU_TEXTURE_2D);
     if (t == s_bound)
         return;

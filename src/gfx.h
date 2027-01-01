@@ -85,6 +85,7 @@ void gfx_button(float cx, float cy, float r, int kind, u32 plate, u32 mark);
 
 Texture *tex_create(int w, int h, int psm);
 void tex_free(Texture *t);
+void tex_free_bg(Texture *t); /* safe from background threads for never-bound textures */
 void tex_flush(Texture *t); /* skriv tillbaka dcache efter CPU-ändringar */
 
 /* Text (intraFont, systemtypsnitt läses från flash0). `need_jpn` laddar japanskt alternativtypsnitt. */

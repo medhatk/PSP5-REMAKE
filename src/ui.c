@@ -134,6 +134,8 @@ typedef struct {
 static Meta *s_meta;
 static int s_meta_n;
 static u32 s_played_max;
+static u32 s_list_gen = 1;
+static const EntryList *s_search_list_cached;
 #define MAX_PLAYED 200 /* så många rader sparas i played.txt */
 
 static Meta *meta(int i)
@@ -932,6 +934,8 @@ static int last_load(Ui *ui, char keys[TAB_MUSIC][80])
 void ui_init(Ui *ui, const EntryList *list, int confirm_circle, int can_launch)
 {
     memset(ui, 0, sizeof(*ui));
+    s_list_gen++;
+    s_search_list_cached = NULL;
     ui->list = list;
     ui->confirm_circle = confirm_circle;
     ui->can_launch = can_launch;
@@ -989,6 +993,9 @@ void ui_relist(Ui *ui, int removed_front, int added_front)
 {
     int chosen[TAB_COUNT];
     int old_sel = ui->sel[ui->tab];
+    loader_set_view(NULL);
+    s_list_gen++;
+    s_search_list_cached = NULL;
     if ((removed_front || added_front) && s_meta) { /* s_meta följer listans index */
         Meta *m = calloc(ui->list->count ? ui->list->count : 1, sizeof(Meta));
         for (int i = added_front; m && i < ui->list->count; i++) {
@@ -996,10 +1003,13 @@ void ui_relist(Ui *ui, int removed_front, int added_front)
             if (old >= 0 && old < s_meta_n)
                 m[i] = s_meta[old];
         }
+        free(s_meta);
         if (m) {
-            free(s_meta);
             s_meta = m;
             s_meta_n = ui->list->count;
+        } else {
+            s_meta = NULL;
+            s_meta_n = 0;
         }
     }
     for (int t = 0; t < TAB_COUNT; t++) {
@@ -1031,8 +1041,7 @@ void ui_relist(Ui *ui, int removed_front, int added_front)
     ui->label_for = -2;
     ui->lib_label_for = -2;
     ui->menu_open = 0; /* kortet menyn gällde kan ha flyttats */
-    if (ui->tab < TAB_MUSIC)
-        loader_set_view(view(ui));
+    loader_set_view(&ui->views[ui->tab < TAB_MUSIC ? ui->tab : TAB_GAMES]);
 }
 
 void ui_reset_loader_view(const Ui *ui)
@@ -1049,6 +1058,9 @@ void ui_relist_removed(Ui *ui, int removed_idx)
 {
     int chosen[TAB_COUNT];
     int old_sel[TAB_COUNT];
+    loader_set_view(NULL);
+    s_list_gen++;
+    s_search_list_cached = NULL;
     if (s_meta && removed_idx >= 0 && removed_idx < s_meta_n) {
         if (removed_idx + 1 < s_meta_n)
             memmove(&s_meta[removed_idx], &s_meta[removed_idx + 1],
@@ -3225,19 +3237,21 @@ static int collect_search(const Ui *ui, int *out, int max_out)
 static int s_search_hits[512];
 static int s_search_nhits;
 static char s_search_q_cached[48];
-static const EntryList *s_search_list_cached;
 static int s_search_cnt_cached = -1, s_search_cat_cached = -1;
+static u32 s_search_gen_cached;
 
 static int collect_search_cached(const Ui *ui, const int **out)
 {
     const LoaderView *v = &ui->views[TAB_LIBRARY];
     if (s_search_list_cached != ui->list || s_search_cnt_cached != v->count ||
-        s_search_cat_cached != ui->cat[TAB_LIBRARY] || strcmp(s_search_q_cached, ui->search_query) != 0) {
+        s_search_cat_cached != ui->cat[TAB_LIBRARY] || s_search_gen_cached != s_list_gen ||
+        strcmp(s_search_q_cached, ui->search_query) != 0) {
         s_search_nhits = collect_search(ui, s_search_hits, 512);
         snprintf(s_search_q_cached, sizeof(s_search_q_cached), "%s", ui->search_query);
         s_search_list_cached = ui->list;
         s_search_cnt_cached = v->count;
         s_search_cat_cached = ui->cat[TAB_LIBRARY];
+        s_search_gen_cached = s_list_gen;
     }
     *out = s_search_hits;
     return s_search_nhits;
@@ -5505,14 +5519,16 @@ static void draw_library_tile(Ui *ui, int list_index, float x, float y, float w,
     draw_card_scrim(x, y, w, h, r, 16.0f * s, (int)(205 * ta));
     float tsz = 0.36f * s;
     float max_tw = w - 10.0f * s;
-    typedef struct { int idx; float max_w; const EntryList *list; int count; char label[48]; } LibTileCache;
+    typedef struct { int idx; float max_w; const EntryList *list; int count; u32 gen; char label[48]; } LibTileCache;
     static LibTileCache cache[32];
     LibTileCache *tc = &cache[list_index & 31];
-    if (tc->idx != list_index || tc->list != ui->list || tc->count != ui->list->count || fabsf(tc->max_w - max_tw) > 0.5f) {
+    if (tc->idx != list_index || tc->list != ui->list || tc->count != ui->list->count ||
+        tc->gen != s_list_gen || fabsf(tc->max_w - max_tw) > 0.5f) {
         text_ellipsis_bold(tc->label, sizeof(tc->label), ui->list->items[list_index].title, tsz, 1, max_tw);
         tc->idx = list_index;
         tc->list = ui->list;
         tc->count = ui->list->count;
+        tc->gen = s_list_gen;
         tc->max_w = max_tw;
     }
     text_draw(x + 5.5f * s, y + h - 5.5f * s, tsz, 1,

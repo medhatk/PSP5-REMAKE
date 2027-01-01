@@ -50,10 +50,14 @@ static uint32_t get_ue(Br *b)
 {
     uint32_t v = peek32(b);
     if (!v) { /* 32 zeros or more: not a number of ours */
-        b->pos += 32;
-        return 0xFFFFFFu;
+        b->pos = b->end + 65;
+        return 0xFFFFFFFFu;
     }
     int lz = __builtin_clz(v);
+    if (lz > 24) {
+        b->pos = b->end + 65;
+        return 0xFFFFFFFFu;
+    }
     if (lz <= 15) {
         b->pos += (uint32_t)(2 * lz + 1);
         return (v >> (31 - 2 * lz)) - 1;
@@ -68,6 +72,8 @@ static uint32_t get_ue(Br *b)
 static int get_se(Br *b)
 {
     uint32_t k = get_ue(b);
+    if (k >= 0xFFFFFFFEu)
+        return 0;
     return (k & 1) ? (int)((k + 1) >> 1) : -(int)(k >> 1);
 }
 
@@ -215,16 +221,17 @@ static int parse_sps(H264Dec *d, Br *b)
     s.profile = (int)getn(b, 8);
     getn(b, 8);
     s.level = (int)getn(b, 8);
-    s.id = (int)get_ue(b);
-    if (s.id > 7)
+    uint32_t id = get_ue(b);
+    if (id > 7)
         return 0;
+    s.id = (int)id;
     if (s.profile == 100 || s.profile == 110 || s.profile == 122 || s.profile == 244 || s.profile == 44 || s.profile == 83 || s.profile == 86 || s.profile == 118 || s.profile == 128) {
-        int cf = (int)get_ue(b);
+        uint32_t cf = get_ue(b);
         if (cf != 1) {
             d->why = H264_FORMAT;
             return 0;
         }
-        int bl = (int)get_ue(b), bc = (int)get_ue(b);
+        uint32_t bl = get_ue(b), bc = get_ue(b);
         get1(b); /* qpprime_y_zero_transform_bypass_flag */
         if (bl || bc) {
             d->why = H264_FORMAT;
@@ -235,44 +242,57 @@ static int parse_sps(H264Dec *d, Br *b)
             return 0;
         }
     }
-    s.log2_max_fn = (int)get_ue(b) + 4;
-    s.poc_type = (int)get_ue(b);
-    if (s.log2_max_fn > 16)
+    uint32_t lfn = get_ue(b);
+    uint32_t poc = get_ue(b);
+    if (lfn > 12 || poc > 2)
         return 0;
+    s.log2_max_fn = (int)lfn + 4;
+    s.poc_type = (int)poc;
     if (s.poc_type == 0) {
-        s.log2_max_poc = (int)get_ue(b) + 4;
+        uint32_t lpoc = get_ue(b);
+        if (lpoc > 12)
+            return 0;
+        s.log2_max_poc = (int)lpoc + 4;
     } else if (s.poc_type == 1) {
         s.always_zero = get1(b);
         get_se(b);
         get_se(b);
-        int n = (int)get_ue(b);
+        uint32_t n = get_ue(b);
         if (n > 255)
             return 0;
-        for (int i = 0; i < n; i++)
+        for (uint32_t i = 0; i < n; i++)
             get_se(b);
     }
-    s.nref = (int)get_ue(b);
+    uint32_t nref = get_ue(b);
     get1(b); /* gaps_in_frame_num_value_allowed_flag */
-    s.mbw = (int)get_ue(b) + 1;
-    s.mbh = (int)get_ue(b) + 1;
+    uint32_t mbw_m1 = get_ue(b);
+    uint32_t mbh_m1 = get_ue(b);
     s.frame_mbs_only = get1(b);
     if (!s.frame_mbs_only) {
         d->why = H264_INTERLACED;
         return 0;
     }
     s.direct8x8 = get1(b);
+    uint32_t cl = 0, cr = 0, ct = 0, cb = 0;
     if (get1(b)) {
-        s.crop_l = (int)get_ue(b);
-        s.crop_r = (int)get_ue(b);
-        s.crop_t = (int)get_ue(b);
-        s.crop_b = (int)get_ue(b);
+        cl = get_ue(b);
+        cr = get_ue(b);
+        ct = get_ue(b);
+        cb = get_ue(b);
     }
-    if (s.nref > H264_MAXREF || s.mbw > 64 || s.mbh > 64 || s.mbw * s.mbh > 2048 || b->pos > b->end) {
+    if (nref > H264_MAXREF || mbw_m1 >= 64 || mbh_m1 >= 64 || (mbw_m1 + 1) * (mbh_m1 + 1) > 2048 || b->pos > b->end) {
         d->why = H264_SIZE;
         return 0;
     }
-    if (16 * s.mbw - 2 * (s.crop_l + s.crop_r) <= 0 || 16 * s.mbh - 2 * (s.crop_t + s.crop_b) <= 0)
+    s.nref = (int)nref;
+    s.mbw = (int)mbw_m1 + 1;
+    s.mbh = (int)mbh_m1 + 1;
+    if ((uint64_t)cl + (uint64_t)cr >= 8ull * (uint64_t)s.mbw || (uint64_t)ct + (uint64_t)cb >= 8ull * (uint64_t)s.mbh)
         return 0;
+    s.crop_l = (int)cl;
+    s.crop_r = (int)cr;
+    s.crop_t = (int)ct;
+    s.crop_b = (int)cb;
     s.valid = 1;
     d->sps[s.id] = s;
     return 1;
@@ -282,19 +302,26 @@ static int parse_pps(H264Dec *d, Br *b, uint32_t stop)
 {
     H264Pps p;
     memset(&p, 0, sizeof(p));
-    p.id = (int)get_ue(b);
-    p.sps_id = (int)get_ue(b);
-    if (p.id > 15 || p.sps_id > 7)
+    uint32_t id = get_ue(b);
+    uint32_t sps_id = get_ue(b);
+    if (id > 15 || sps_id > 7)
         return 0;
+    p.id = (int)id;
+    p.sps_id = (int)sps_id;
     p.cabac = get1(b);
     p.bottom_poc = get1(b);
-    p.nslice_groups = (int)get_ue(b) + 1;
-    if (p.nslice_groups > 1) {
+    uint32_t nsg_m1 = get_ue(b);
+    if (nsg_m1 > 0) {
         d->why = H264_FMO;
         return 0;
     }
-    p.nref[0] = (int)get_ue(b) + 1;
-    p.nref[1] = (int)get_ue(b) + 1;
+    p.nslice_groups = 1;
+    uint32_t nr0_m1 = get_ue(b);
+    uint32_t nr1_m1 = get_ue(b);
+    if (nr0_m1 >= H264_MAXREF || nr1_m1 >= 32)
+        return 0;
+    p.nref[0] = (int)nr0_m1 + 1;
+    p.nref[1] = (int)nr1_m1 + 1;
     p.weighted = get1(b);
     p.weighted_bi = (int)getn(b, 2);
     p.qp = 26 + get_se(b);
@@ -317,7 +344,7 @@ static int parse_pps(H264Dec *d, Br *b, uint32_t stop)
             return 0;
         }
     }
-    if (p.nref[0] > H264_MAXREF || b->pos > b->end)
+    if (b->pos > b->end)
         return 0;
     p.valid = 1;
     d->pps[p.id] = p;
@@ -848,8 +875,8 @@ static int decode_macroblock(H264Dec *d, Br *b, int is_p)
 {
     const H264Pps *pps = d->ap;
     int mb = d->mb, mbx = d->mbx, mby = d->mby;
-    int mbtype = (int)get_ue(b);
-    int intra_type = mbtype;
+    uint32_t mbtype_u = get_ue(b);
+    int mbtype = 0, intra_type = 0;
     int kind, cbp = 0, i16_mode = 0, chroma_mode = 0;
     int stride = d->stride[0], cstride = d->stride[1];
     uint8_t *ydst = d->cur->p[0] + (ptrdiff_t)mby * 16 * stride + mbx * 16;
@@ -862,18 +889,22 @@ static int decode_macroblock(H264Dec *d, Br *b, int is_p)
     d->dbk_a[mb] = (int8_t)d->sl.dbk_a;
     d->dbk_b[mb] = (int8_t)d->sl.dbk_b;
     if (is_p) {
-        if (mbtype < 5) {
+        if (mbtype_u < 5) {
+            mbtype = (int)mbtype_u;
             kind = KIND_INTER;
-        } else {
-            intra_type = mbtype - 5;
+        } else if (mbtype_u <= 30) {
+            intra_type = (int)(mbtype_u - 5);
             kind = KIND_NONE;
+        } else {
+            return 0;
         }
     } else {
+        if (mbtype_u > 25)
+            return 0;
+        intra_type = (int)mbtype_u;
         kind = KIND_NONE;
     }
     if (kind == KIND_NONE) {
-        if (intra_type > 25)
-            return 0;
         kind = intra_type == 0 ? KIND_I4 : intra_type == 25 ? KIND_PCM : KIND_I16;
     }
     d->kind[mb] = (uint8_t)kind;
@@ -894,10 +925,12 @@ static int decode_macroblock(H264Dec *d, Br *b, int is_p)
         if (mbtype < 3) {
             int np = mbtype == 0 ? 1 : 2;
             for (int p = 0; p < np; p++) {
-                if (nref > 1)
-                    ref[p] = nref == 2 ? 1 - get1(b) : (int)get_ue(b);
-                if (ref[p] >= nref)
-                    return 0;
+                if (nref > 1) {
+                    uint32_t r = nref == 2 ? (uint32_t)(1 - get1(b)) : get_ue(b);
+                    if (r >= (uint32_t)nref)
+                        return 0;
+                    ref[p] = (int)r;
+                }
             }
             for (int p = 0; p < np; p++) {
                 int px, py;
@@ -912,15 +945,18 @@ static int decode_macroblock(H264Dec *d, Br *b, int is_p)
         } else {
             int sub[4];
             for (int i = 0; i < 4; i++) {
-                sub[i] = (int)get_ue(b);
-                if (sub[i] > 3)
+                uint32_t su = get_ue(b);
+                if (su > 3)
                     return 0;
+                sub[i] = (int)su;
             }
             for (int i = 0; i < 4; i++) {
-                if (nref > 1 && mbtype != 4)
-                    ref[i] = nref == 2 ? 1 - get1(b) : (int)get_ue(b);
-                if (ref[i] >= nref)
-                    return 0;
+                if (nref > 1 && mbtype != 4) {
+                    uint32_t r = nref == 2 ? (uint32_t)(1 - get1(b)) : get_ue(b);
+                    if (r >= (uint32_t)nref)
+                        return 0;
+                    ref[i] = (int)r;
+                }
                 d->refi[mb * 4 + i] = (int8_t)ref[i];
             }
             for (int i = 0; i < 4; i++) {
@@ -986,9 +1022,10 @@ static int decode_macroblock(H264Dec *d, Br *b, int is_p)
         } else {
             i16_mode = (intra_type - 1) & 3;
         }
-        chroma_mode = (int)get_ue(b);
-        if (chroma_mode > 3)
+        uint32_t cm = get_ue(b);
+        if (cm > 3)
             return 0;
+        chroma_mode = (int)cm;
         if (kind == KIND_I16) {
             cbp = (((intra_type - 1) >> 2) % 3) << 4 | (intra_type > 12 ? 15 : 0);
         } else {
@@ -1174,12 +1211,14 @@ static int parse_slice_header(H264Dec *d, Br *b, int nal_type, int ref_idc, H264
     memset(s, 0, sizeof(*s));
     s->nal_ref_idc = ref_idc;
     s->idr = nal_type == 5;
-    s->first_mb = (int)get_ue(b);
-    int t = (int)get_ue(b);
-    s->type = t % 5;
-    s->pps_id = (int)get_ue(b);
-    if (s->pps_id > 15 || !d->pps[s->pps_id].valid)
+    uint32_t fmb = get_ue(b);
+    uint32_t t = get_ue(b);
+    uint32_t pps_id = get_ue(b);
+    if (fmb > 2048 || t > 9 || pps_id > 15 || !d->pps[pps_id].valid)
         return 0;
+    s->first_mb = (int)fmb;
+    s->type = (int)(t % 5);
+    s->pps_id = (int)pps_id;
     const H264Pps *pps = &d->pps[s->pps_id];
     if (!d->sps[pps->sps_id].valid)
         return 0;
@@ -1206,19 +1245,23 @@ static int parse_slice_header(H264Dec *d, Br *b, int nal_type, int ref_idc, H264
     s->nref[0] = pps->nref[0];
     if (s->type == 0) {
         if (get1(b)) {
-            s->nref[0] = (int)get_ue(b) + 1;
-            if (s->nref[0] > H264_MAXREF)
+            uint32_t nr = get_ue(b);
+            if (nr >= H264_MAXREF)
                 return 0;
+            s->nref[0] = (int)nr + 1;
         }
         if (get1(b)) { /* ref_pic_list_modification_flag_l0 */
             for (;;) {
-                int idc = (int)get_ue(b);
+                uint32_t idc = get_ue(b);
                 if (idc == 3)
                     break;
                 if (idc > 3 || s->reorder_n >= H264_MAXREF)
                     return 0;
-                s->reorder[s->reorder_n].idc = idc;
-                s->reorder[s->reorder_n].val = (int)get_ue(b);
+                uint32_t val = get_ue(b);
+                if (val > 0xFFFFu)
+                    return 0;
+                s->reorder[s->reorder_n].idc = (int)idc;
+                s->reorder[s->reorder_n].val = (int)val;
                 s->reorder_n++;
                 if (b->pos > b->end)
                     return 0;
@@ -1232,17 +1275,25 @@ static int parse_slice_header(H264Dec *d, Br *b, int nal_type, int ref_idc, H264
         } else if (get1(b)) {
             s->adaptive = 1;
             for (;;) {
-                int op = (int)get_ue(b);
+                uint32_t op = get_ue(b);
                 if (!op)
                     break;
                 if (op > 6 || s->mmco_n >= 16)
                     return 0;
-                s->mmco[s->mmco_n].op = op;
+                s->mmco[s->mmco_n].op = (int)op;
                 s->mmco[s->mmco_n].a = s->mmco[s->mmco_n].b = 0;
-                if (op == 1 || op == 3 || op == 2 || op == 4 || op == 6)
-                    s->mmco[s->mmco_n].a = (int)get_ue(b);
-                if (op == 3)
-                    s->mmco[s->mmco_n].b = (int)get_ue(b);
+                if (op == 1 || op == 3 || op == 2 || op == 4 || op == 6) {
+                    uint32_t a = get_ue(b);
+                    if (a > 0xFFFFu)
+                        return 0;
+                    s->mmco[s->mmco_n].a = (int)a;
+                }
+                if (op == 3) {
+                    uint32_t bv = get_ue(b);
+                    if (bv > 0xFFFFu)
+                        return 0;
+                    s->mmco[s->mmco_n].b = (int)bv;
+                }
                 s->mmco_n++;
                 if (b->pos > b->end)
                     return 0;
@@ -1252,9 +1303,10 @@ static int parse_slice_header(H264Dec *d, Br *b, int nal_type, int ref_idc, H264
     s->qp = pps->qp + get_se(b);
     s->dbk_idc = 0;
     if (pps->dbk_ctrl) {
-        s->dbk_idc = (int)get_ue(b);
-        if (s->dbk_idc > 2)
+        uint32_t dbk = get_ue(b);
+        if (dbk > 2)
             return 0;
+        s->dbk_idc = (int)dbk;
         if (s->dbk_idc != 1) {
             s->dbk_a = get_se(b);
             s->dbk_b = get_se(b);
@@ -1342,7 +1394,7 @@ static int decode_slice(H264Dec *d, const uint8_t *nal, int len)
     d->qp_cur = sl.qp;
     d->stop_bit = find_stop_bit(d->rbsp, n);
     int mb = sl.first_mb;
-    if (mb >= d->nmb)
+    if (mb < 0 || mb >= d->nmb)
         return -1;
     int is_p = sl.type == 0;
     for (;;) {

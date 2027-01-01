@@ -414,7 +414,7 @@ Texture *art_load_icon(const Entry *e, u32 *accent)
         img_free(&img);
     }
     if (t && t->psm != GU_PSM_8888) {
-        tex_free(t);
+        tex_free_bg(t);
         return NULL;
     }
     if (t && accent)

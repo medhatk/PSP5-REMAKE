@@ -35,19 +35,19 @@ static int slice_kind(const uint8_t *nal, int len)
 
 int mpegps_sample_has_params(const uint8_t *s, int len, int nal_size)
 {
-    if (nal_size < 1 || nal_size > 4)
+    if (nal_size < 1 || nal_size > 4 || len < nal_size)
         return 0;
-    for (int pos = 0; pos + nal_size <= len;) {
-        int l = 0;
+    for (int pos = 0; pos <= len - nal_size;) {
+        uint32_t l = 0;
         for (int i = 0; i < nal_size; i++)
             l = (l << 8) | s[pos + i];
         pos += nal_size;
-        if (l <= 0 || pos + l > len)
+        if (l == 0 || l > (uint32_t)(len - pos))
             return 0;
         int t = s[pos] & 0x1F;
         if (t == 7 || t == 8)
             return 1;
-        pos += l;
+        pos += (int)l;
     }
     return 0;
 }
@@ -66,7 +66,8 @@ int mpegps_unit_has_sps(const uint8_t *u, int len)
 /* a NAL unit (header byte and all) behind a start code of sc bytes (3 or 4) */
 static int put_nal(uint8_t *out, int n, int cap, int sc, const uint8_t *nal, int len)
 {
-    if (n + sc + len > cap)
+    if (n < 0 || cap < 0 || sc < 3 || sc > 4 || len < 0 || n > cap ||
+        (uint32_t)sc + (uint32_t)len > (uint32_t)(cap - n))
         return -1;
     if (sc == 4)
         out[n++] = 0;
@@ -80,32 +81,32 @@ static int put_nal(uint8_t *out, int n, int cap, int sc, const uint8_t *nal, int
 int mpegps_annexb(const uint8_t *s, int len, int nal_size, const uint8_t *params, int params_len, int key, uint8_t *out, int cap, const PsSynth *sy)
 {
     int n = 0;
-    if (nal_size < 1 || nal_size > 4 || len < nal_size)
+    if (nal_size < 1 || nal_size > 4 || len < nal_size || cap < 0)
         return -1;
     /* what the sample has in it: its delimiter, whether it carries the parameter sets itself, and what kinds of slices */
     int has_params = 0, kind = -1, aud_pos = -1, aud_len = 0, idr = 0;
-    for (int pos = 0; pos + nal_size <= len;) {
-        int l = 0;
+    for (int pos = 0; pos <= len - nal_size;) {
+        uint32_t l = 0;
         for (int i = 0; i < nal_size; i++)
             l = (l << 8) | s[pos + i];
         pos += nal_size;
-        if (l <= 0 || pos + l > len)
+        if (l == 0 || l > (uint32_t)(len - pos))
             return -1;
         int t = s[pos] & 0x1F;
         if (t == 9 && aud_pos < 0) {
             aud_pos = pos;
-            aud_len = l;
+            aud_len = (int)l;
         }
         if (t == 7 || t == 8)
             has_params = 1;
         if (t == 5)
             idr = 1;
         if (t == 1 || t == 5) {
-            int sk = slice_kind(s + pos, l);
+            int sk = slice_kind(s + pos, (int)l);
             if (sk > kind)
                 kind = sk;
         }
-        pos += l;
+        pos += (int)l;
     }
     if (aud_pos >= 0) {
         n = put_nal(out, 0, cap, 4, s + aud_pos, aud_len);
@@ -119,17 +120,20 @@ int mpegps_annexb(const uint8_t *s, int len, int nal_size, const uint8_t *params
         n = 6;
     }
     if (key && params_len > 0 && !has_params) {
-        if (n + params_len > cap)
+        if (params_len > cap - n)
             return -1;
         memcpy(out + n, params, (size_t)params_len);
         n += params_len;
     }
     int sei_done = 0;
-    for (int pos = 0; pos + nal_size <= len;) {
-        int l = 0;
+    for (int pos = 0; pos <= len - nal_size;) {
+        uint32_t lu = 0;
         for (int i = 0; i < nal_size; i++)
-            l = (l << 8) | s[pos + i];
+            lu = (lu << 8) | s[pos + i];
         pos += nal_size;
+        if (lu == 0 || lu > (uint32_t)(len - pos))
+            return -1;
+        int l = (int)lu;
         int t = s[pos] & 0x1F;
         if (sy && sy->timing && !sei_done && (t == 1 || t == 5)) { /* the messages of the PSP's own streams, in front of the first slice */
             uint8_t m[64];

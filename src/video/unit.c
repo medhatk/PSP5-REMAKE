@@ -45,19 +45,21 @@ int unit_init(UnitMaker *u, Mp4 *m, uint8_t *sample, int cap)
         u->inband = mpegps_sample_has_params(sample, s0, mp4_nal_size(m));
         if (u->inband) { /* the SPS of the first sample */
             int nal = mp4_nal_size(m);
-            for (int pos = 0; pos + nal <= s0;) {
-                int l = 0;
-                for (int i = 0; i < nal; i++)
-                    l = (l << 8) | sample[pos + i];
-                pos += nal;
-                if (l <= 0 || pos + l > s0)
-                    break;
-                if ((sample[pos] & 0x1F) == 7) {
-                    sps = sample + pos;
-                    sps_len = l;
-                    break;
+            if (nal >= 1 && nal <= 4) {
+                for (int pos = 0; pos <= s0 - nal;) {
+                    uint32_t l = 0;
+                    for (int i = 0; i < nal; i++)
+                        l = (l << 8) | sample[pos + i];
+                    pos += nal;
+                    if (l == 0 || l > (uint32_t)(s0 - pos))
+                        break;
+                    if ((sample[pos] & 0x1F) == 7) {
+                        sps = sample + pos;
+                        sps_len = (int)l;
+                        break;
+                    }
+                    pos += (int)l;
                 }
-                pos += l;
             }
         }
     }
@@ -82,18 +84,20 @@ int unit_init(UnitMaker *u, Mp4 *m, uint8_t *sample, int cap)
         }
     if (!found && u->inband && s0 > 0) {
         int nal = mp4_nal_size(m);
-        for (int pos = 0; pos + nal <= s0 && !found;) {
-            int l = 0;
-            for (int i = 0; i < nal; i++)
-                l = (l << 8) | sample[pos + i];
-            pos += nal;
-            if (l <= 0 || pos + l > s0)
-                break;
-            if ((sample[pos] & 0x1F) == 8) {
-                fmo = h264_pps_info(sample + pos, l, &cabac, &u->nref0, &u->weighted);
-                found = 1;
+        if (nal >= 1 && nal <= 4) {
+            for (int pos = 0; pos <= s0 - nal && !found;) {
+                uint32_t l = 0;
+                for (int i = 0; i < nal; i++)
+                    l = (l << 8) | sample[pos + i];
+                pos += nal;
+                if (l == 0 || l > (uint32_t)(s0 - pos))
+                    break;
+                if ((sample[pos] & 0x1F) == 8) {
+                    fmo = h264_pps_info(sample + pos, (int)l, &cabac, &u->nref0, &u->weighted);
+                    found = 1;
+                }
+                pos += (int)l;
             }
-            pos += l;
         }
     }
     u->cabac = cabac;

@@ -67,7 +67,7 @@ void sys_set_root(const char *self_path)
             /* Startad från XMB på PSP Go:s internminne (apitype 0x152): Sony låter då ms0:
              * peka på ef0: och laddar inte minneskortsdrivrutinen alls (issue #17, #20, #22).
              * Starta om direkt i läge 0x141 (som VBOOT.PBP), där både ms0: och ef0: finns. */
-            char ef_self[256];
+            static char ef_self[256];
             if (!strncasecmp(self_path, "ms0:", 4))
                 snprintf(ef_self, sizeof(ef_self), "ef0:%s", self_path + 4);
             else
@@ -79,7 +79,10 @@ void sys_set_root(const char *self_path)
                 param.args = strlen(ef_self) + 1;
                 param.argp = ef_self;
                 param.key = "game";
-                sctrlKernelLoadExecVSHWithApitype(0x141, ef_self, &param);
+                if (sctrlKernelLoadExecVSHWithApitype(0x141, ef_self, &param) >= 0) {
+                    for (;;)
+                        sceKernelDelayThread(100000);
+                }
             }
         }
         snprintf(g_root, sizeof(g_root), "ef0:");
