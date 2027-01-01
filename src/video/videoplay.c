@@ -107,12 +107,14 @@ static char *copy_string(const char *s)
 
 static int wait_music_stopped(void)
 {
+    if (music_state() == MUSIC_STOPPED)
+        return 1;
     int stable_ms = 0;
     music_stop();
     for (int elapsed = 0; elapsed < 5000; elapsed += 10) {
         if (music_state() == MUSIC_STOPPED) {
             stable_ms += 10;
-            if (stable_ms >= 500)
+            if (stable_ms >= 50)
                 return 1;
         } else {
             stable_ms = 0;
@@ -291,13 +293,6 @@ static void do_load(VideoPlayer *v)
     }
     free(path);
     s_active_session = v;
-    if (!video_has_sound(v->vid)) {
-        v->error_text = S_VID_AUDIO;
-        v->failed = 1;
-        drop(v);
-        release_audio_lease(v);
-        return;
-    }
     v->len_s = (int)(video_duration(v->vid) + 0.5f);
     float at = 0;
     if (v->len_s > 0 && videomem_get(current_name(v), v->len_s, &at) && at > 0) { /* it was left in the middle: ask */

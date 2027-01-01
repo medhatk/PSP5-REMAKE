@@ -127,17 +127,17 @@ void osd_capture(const u32 *vram, int stride)
     if (sceRtcGetCurrentClockLocalTime(&now) < 0)
         now.year = 2026, now.month = 1, now.day = 1;
     static int s_seq;
-    for (int k = 0; k < 100; k++) {
-        int seq = (s_seq + k) % 100;
+    for (int k = 0; k < 1000; k++) {
+        int seq = (s_seq + k) % 1000;
         if (seq == 0)
             snprintf(path, sizeof(path), "%s/psp5_%04d%02d%02d_%02d%02d%02d.png", dir2,
                      now.year, now.month, now.day, now.hour, now.minute, now.second);
         else
-            snprintf(path, sizeof(path), "%s/psp5_%04d%02d%02d_%02d%02d%02d_%02d.png", dir2,
+            snprintf(path, sizeof(path), "%s/psp5_%04d%02d%02d_%02d%02d%02d_%03d.png", dir2,
                      now.year, now.month, now.day, now.hour, now.minute, now.second, seq);
         SceIoStat st;
         if (sceIoGetstat(path, &st) < 0) {
-            s_seq = (seq + 1) % 100;
+            s_seq = (seq + 1) % 1000;
             break;
         }
     }

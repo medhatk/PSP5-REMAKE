@@ -45,7 +45,7 @@ fi
 if [ "$1" = "clean" ]; then
     make -C home_plugin clean
     make clean
-    rm -rf dist dist-ark4
+    rm -rf dist dist-ark4 dist-test
     exit 0
 fi
 

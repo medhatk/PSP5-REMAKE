@@ -1145,10 +1145,17 @@ void ui_relist_removed(Ui *ui, int removed_idx)
     ui->label_for = -999;
     ui->lib_label_for = -2;
     ui->menu_open = 0;
+    ui->menu_anim = 0.0f;
     ui->del_open = 0;
     ui->del_idx = -1;
     ui->moving = 0;
     ui->search_launch_idx = -1;
+    if (s_meta) {
+        meta_save(ui->list, META_PINS);
+        meta_save(ui->list, META_ORDER);
+        meta_save(ui->list, META_PLAYED);
+        tab_meta_save(ui->list);
+    }
     ui_reset_loader_view(ui);
 }
 
@@ -1337,6 +1344,7 @@ static void menu_choose(Ui *ui)
         break;
     case MI_DELETE: {
         ui->menu_open = 0;
+        ui->menu_anim = 0.0f;
         u64 real_size = 0;
         if (i < 0 || i >= ui->list->count || !entry_iso_validate(&ui->list->items[i], &real_size)) {
             ui_toast(ui, L(S_DEL_GAME_FAILED));
@@ -2969,6 +2977,9 @@ static void media_poll(Ui *ui)
         media_thread_end();
         s_media_done = 0;
         s_media_loaded = 1;
+        char keep_pic_path[256] = "";
+        if (ui && ui->pic_tex_for >= 0 && ui->pic_tex_for < s_npics && (ui->pic_tex || ui->pic_gif))
+            snprintf(keep_pic_path, sizeof(keep_pic_path), "%s", s_pics[ui->pic_tex_for].path);
         /* spelens ICON1.PMF-videor listas inte – Videor är för egna filer (issue #43) */
         free(s_pics);
         s_pics = s_scan_pics;
@@ -2991,6 +3002,9 @@ static void media_poll(Ui *ui)
 
         /* Re-match open picture folder by dir_path and clamp selection */
         if (ui) {
+            tex_free(ui->vid_thumb);
+            ui->vid_thumb = NULL;
+            ui->vid_thumb_for = -1;
             if (ui->pic_folder >= 0 && ui->pic_folder_path[0]) {
                 int found = -1;
                 for (int g = 0; g < s_npic_folders; g++) {
@@ -3024,7 +3038,21 @@ static void media_poll(Ui *ui)
                 ui->pic_folder_sel = s_npic_folders > 0 ? s_npic_folders - 1 : 0;
             if (ui->pic_folder_sel < 0)
                 ui->pic_folder_sel = 0;
-            pic_clear_tex(ui);
+            int kept = 0;
+            if (keep_pic_path[0] && ui->pic_folder >= 0 && ui->pic_folder < s_npic_folders) {
+                int base = s_pic_folders[ui->pic_folder].first;
+                int cnt = s_pic_folders[ui->pic_folder].count;
+                for (int i = 0; i < cnt; i++) {
+                    if (!strcasecmp(s_pics[base + i].path, keep_pic_path)) {
+                        ui->pic_sel = i;
+                        ui->pic_tex_for = base + i;
+                        kept = 1;
+                        break;
+                    }
+                }
+            }
+            if (!kept)
+                pic_clear_tex(ui);
         }
     }
     static int again, umd_gen = -1;
@@ -3953,7 +3981,7 @@ int ui_update(Ui *ui, const UiInput *in, float dt)
             (ui->tab == TAB_GAMES || ui->tab == TAB_APPS || ui->tab == TAB_LIBRARY)) {
             open_categories(ui);
             in = &none;
-        } else if (g_btn_select == 1 &&
+        } else if (g_btn_select == 1 && tab_visible(TAB_MUSIC) &&
                    ((ui->tab == TAB_GAMES || ui->tab == TAB_APPS || ui->tab == TAB_LIBRARY || ui->tab == TAB_MEDIA) ||
                     (ui->tab == TAB_PICTURES && !ui->pic_viewing) ||
                     (ui->tab == TAB_VIDEO && !ui->vid_viewing))) {
@@ -4556,11 +4584,13 @@ static void ui_draw_top_bar_transition(int active_tab, int previous_tab, float p
      * label width. Interpolate item positions between both layouts to avoid snaps. */
     const float nav_fs = 0.62f;
     static float label_width[4];
-    static const char *nav_lang_cached;
-    if (nav_lang_cached != names[0]) {
-        for (int k = 0; k < 4; k++)
+    static const char *nav_lang_cached[4];
+    if (nav_lang_cached[0] != names[0] || nav_lang_cached[1] != names[1] ||
+        nav_lang_cached[2] != names[2] || nav_lang_cached[3] != names[3]) {
+        for (int k = 0; k < 4; k++) {
             label_width[k] = text_width(nav_fs, 1, names[k]);
-        nav_lang_cached = names[0];
+            nav_lang_cached[k] = names[k];
+        }
     }
     float from_x[4], to_x[4], from_w[4], to_w[4];
     int current_group = in_settings ? -1 : top_nav_group(active_tab);
@@ -8289,17 +8319,26 @@ void ui_draw_standby(Ui *ui)
     /* [medhatk] Large centered digital clock (with blinking colon) + formatted date (respects DST & Date/Time format) */
     static u32 s_sb_shown, s_sb_clk_us;
     static int s_sb_clk_init;
+    static pspTime s_sb_raw_t;
+    static int s_sb_has_raw;
     if (!s_sb_clk_init || (u32)(now_us - s_sb_clk_us) >= 250000u) {
         s_sb_shown = dt_now();
+        s_sb_has_raw = !s_sb_shown && sceRtcGetCurrentClockLocalTime(&s_sb_raw_t) == 0;
         s_sb_clk_us = now_us;
         s_sb_clk_init = 1;
     }
-    if (s_sb_shown) {
+    if (s_sb_shown || s_sb_has_raw) {
         int hour = 0, minute = 0, second = 0;
-        dt_unpack(s_sb_shown, NULL, NULL, NULL, &hour, &minute, &second);
+        if (s_sb_shown) {
+            dt_unpack(s_sb_shown, NULL, NULL, NULL, &hour, &minute, &second);
+        } else {
+            hour = s_sb_raw_t.hour % 24;
+            minute = s_sb_raw_t.minute % 60;
+            second = s_sb_raw_t.second % 60;
+        }
         int is_12h = (g_dt_time == DT_TIME_12);
 
-        char hh[4], mm[4], date[20];
+        char hh[4], mm[4], date[20] = "";
         const char *ampm = is_12h ? (hour < 12 ? "AM" : "PM") : "";
         if (is_12h)
             snprintf(hh, sizeof(hh), "%d", hour % 12 ? hour % 12 : 12);
@@ -8331,7 +8370,10 @@ void ui_draw_standby(Ui *ui)
         if (is_12h)
             text_draw(tx + hw + cw + mw + ampm_gap, cy, ampm_sz, 0, with_alpha(clk_col, 0.80f), ALIGN_LEFT, ampm);
 
-        dt_date_text(date, sizeof(date), s_sb_shown);
+        if (s_sb_shown)
+            dt_date_text(date, sizeof(date), s_sb_shown);
+        else
+            snprintf(date, sizeof(date), "%04u-%02u-%02u", s_sb_raw_t.year, s_sb_raw_t.month, s_sb_raw_t.day);
         text_draw(clock_center_x, cy + 21.0f, 0.60f, 0, dim_col, ALIGN_CENTER, date);
     }
 

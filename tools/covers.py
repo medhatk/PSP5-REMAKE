@@ -2,7 +2,7 @@
 # psp5 – made by 08Weber
 """Förbereder omslagsbilder för psp5 på datorn.
 
-Skannar minneskortet precis som launchern (ISO/ med iso/cso/zso, PSP/GAME/*/EBOOT.PBP)
+Skannar minneskortet precis som launchern (ISO/ med iso/cso/zso/dax, PSP/GAME/*/EBOOT.PBP och kategorimappar)
 och skriver färdiga texturer till PSP5/covers/:
     <nyckel>.ico  kortbild 144×80, RGBA8888, rundade hörn
     <nyckel>.bg   bakgrund 320×182, RGB565
@@ -42,25 +42,40 @@ BG_W, BG_H = 480, 272  # skarp bakgrund i skärmens storlek (suddiga ICON0 blir 
 ICON_RADIUS = 7.0
 NTX_MAGIC = 0x3158544E  # "NTX1"
 PSM_5650, PSM_8888 = 0, 3
-IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
+IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff")
 SECTOR = 2048
 
 
-# --- läsning av ISO / CSO / ZSO ---
+# --- läsning av ISO / CSO / ZSO / DAX ---
 
 class IsoReader:
-    """Läser okomprimerade ISO:er och CSO/ZSO (v1 och v2)."""
+    """Läser okomprimerade ISO:er samt CSO/ZSO (v1 och v2) och DAX."""
 
     def __init__(self, path):
         self.f = open(path, "rb")
-        head = self.f.read(24)
+        head = self.f.read(32)
         self.magic = head[:4]
-        self.compressed = self.magic in (b"CISO", b"ZISO")
-        if self.compressed:
+        self.compressed = self.magic in (b"CISO", b"ZISO", b"DAX\0")
+        self.nc_blocks = set()
+        self.sizes = None
+        if self.magic in (b"CISO", b"ZISO"):
             _, hsize, self.total, self.block, self.ver, self.align = struct.unpack("<IIQIBB", head[:22])
             n = (self.total + self.block - 1) // self.block
             self.f.seek(hsize if hsize >= 24 else 24)
             self.index = struct.unpack("<%dI" % (n + 1), self.f.read((n + 1) * 4))
+            self.cache = {}
+        elif self.magic == b"DAX\0":
+            _, self.total, self.ver, nc_areas = struct.unpack("<4I", head[:16])
+            self.block = 8192
+            n = (self.total + self.block - 1) // self.block
+            self.f.seek(32)
+            self.index = struct.unpack("<%dI" % n, self.f.read(n * 4))
+            self.sizes = struct.unpack("<%dH" % n, self.f.read(n * 2))
+            if self.ver >= 1 and nc_areas > 0:
+                nc_raw = struct.unpack("<%dI" % (nc_areas * 2), self.f.read(nc_areas * 8))
+                for k in range(0, len(nc_raw), 2):
+                    frame, count = nc_raw[k], nc_raw[k + 1]
+                    self.nc_blocks.update(range(frame, frame + count))
             self.cache = {}
 
     def close(self):
@@ -69,20 +84,28 @@ class IsoReader:
     def _block(self, i):
         if i in self.cache:
             return self.cache[i]
-        a, b = self.index[i], self.index[i + 1]
-        start = (a & 0x7FFFFFFF) << self.align
-        end = (b & 0x7FFFFFFF) << self.align
-        self.f.seek(start)
-        raw = self.f.read(end - start)
-        flag = a & 0x80000000
-        if self.ver >= 2 and len(raw) >= self.block:
-            data = raw[:self.block]
-        elif self.ver < 2 and flag:
-            data = raw[:self.block]
-        elif self.magic == b"ZISO" or (self.ver >= 2 and flag):
-            data = lz4.block.decompress(raw, uncompressed_size=self.block)
+        if self.magic == b"DAX\0":
+            self.f.seek(self.index[i])
+            raw = self.f.read(self.sizes[i])
+            if i in self.nc_blocks:
+                data = raw[:self.block]
+            else:
+                data = zlib.decompress(raw)[:self.block]
         else:
-            data = zlib.decompressobj(-15).decompress(raw, self.block)
+            a, b = self.index[i], self.index[i + 1]
+            start = (a & 0x7FFFFFFF) << self.align
+            end = (b & 0x7FFFFFFF) << self.align
+            self.f.seek(start)
+            raw = self.f.read(end - start)
+            flag = a & 0x80000000
+            if self.ver >= 2 and len(raw) >= self.block:
+                data = raw[:self.block]
+            elif self.ver < 2 and flag:
+                data = raw[:self.block]
+            elif self.magic == b"ZISO" or (self.ver >= 2 and flag):
+                data = lz4.block.decompress(raw, uncompressed_size=self.block)
+            else:
+                data = zlib.decompressobj(-15).decompress(raw, self.block)
         if len(self.cache) > 64:
             self.cache.clear()
         self.cache[i] = data
@@ -164,7 +187,7 @@ def scan_isos(root):
     files = [p for p in iso_dir.iterdir() if p.is_file()]
     files += [p for d in iso_dir.iterdir() if d.is_dir() for p in d.iterdir() if p.is_file()]
     for path in sorted(files):
-        if path.suffix.lower() not in (".iso", ".cso", ".zso"):
+        if path.suffix.lower() not in (".iso", ".cso", ".zso", ".dax"):
             continue
         try:
             r = IsoReader(path)
@@ -181,29 +204,43 @@ def scan_isos(root):
             print(f"  hoppar över {path.name}: {e}")
 
 
+def _read_eboot(folder):
+    eboot = folder / "EBOOT.PBP"
+    if folder.name.upper() in ("PSP5", "NOVA") or not eboot.is_file():
+        return None
+    with open(eboot, "rb") as f:
+        head = f.read(40)
+        if len(head) < 40 or head[:4] != b"\0PBP":
+            return None
+        off = struct.unpack_from("<8I", head, 8)
+
+        def part(a, b):
+            if off[b] <= off[a] or off[b] - off[a] > 4 * 1024 * 1024:
+                return None
+            f.seek(off[a])
+            return f.read(off[b] - off[a])
+
+        sfo = sfo_strings(part(0, 1))
+        icon, pic = part(1, 2), part(4, 5)
+    return Game(folder.name, sfo.get("TITLE", folder.name), "EBOOT", icon, pic)
+
+
 def scan_eboots(root):
     game_dir = root / "PSP" / "GAME"
     if not game_dir.is_dir():
         return
     for folder in sorted(p for p in game_dir.iterdir() if p.is_dir()):
-        eboot = folder / "EBOOT.PBP"
-        if folder.name.upper() in ("PSP5", "NOVA") or not eboot.is_file():
+        if folder.name.upper() in ("PSP5", "NOVA"):
             continue
-        with open(eboot, "rb") as f:
-            head = f.read(40)
-            if len(head) < 40 or head[:4] != b"\0PBP":
-                continue
-            off = struct.unpack_from("<8I", head, 8)
-
-            def part(a, b):
-                if off[b] <= off[a] or off[b] - off[a] > 4 * 1024 * 1024:
-                    return None
-                f.seek(off[a])
-                return f.read(off[b] - off[a])
-
-            sfo = sfo_strings(part(0, 1))
-            icon, pic = part(1, 2), part(4, 5)
-        yield Game(folder.name, sfo.get("TITLE", folder.name), "EBOOT", icon, pic)
+        g = _read_eboot(folder)
+        if g:
+            yield g
+        else:
+            # Kategorimapp (t.ex. PSP/GAME/PS1/<spel>), en nivå ner precis som src/scan.c
+            for sub in sorted(p for p in folder.iterdir() if p.is_dir()):
+                sg = _read_eboot(sub)
+                if sg:
+                    yield sg
 
 
 # --- bildbehandling (samma resultat som src/image.c) ---

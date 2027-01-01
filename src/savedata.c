@@ -221,7 +221,7 @@ static int valid_folder_name(const char *name)
 {
     if (!name || !name[0] || !strcmp(name, ".") || !strcmp(name, ".."))
         return 0;
-    if (strstr(name, "..") || strpbrk(name, "/\\:"))
+    if (strpbrk(name, "/\\:"))
         return 0;
     return 1;
 }
@@ -1191,13 +1191,17 @@ int savedata_update(const UiInput *in, float dt)
         S.toast_time -= dt;
 
     if (BG.updated) {
-        BG.updated = 0;
-        if (S.sort_mode == SAVE_SORT_SIZE && S.mode == MODE_LIST && s_view_n > 1) {
-            int cur = s_view[S.sel];
-            rebuild_view(cur, S.sel);
-        }
-        if (S.mode == MODE_DETAILS && S.det_all_idx >= 0)
+        if (S.mode == MODE_LIST) {
+            BG.updated = 0;
+            if (S.sort_mode == SAVE_SORT_SIZE && s_view_n > 1) {
+                int cur = s_view[S.sel];
+                rebuild_view(cur, S.sel);
+            }
+        } else if (S.mode == MODE_DETAILS && S.det_all_idx >= 0) {
             build_details(S.det_all_idx);
+            if (S.sort_mode != SAVE_SORT_SIZE)
+                BG.updated = 0;
+        }
     }
 
     u32 ok = S.confirm_circle ? PSP_CTRL_CIRCLE : PSP_CTRL_CROSS;

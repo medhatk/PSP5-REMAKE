@@ -835,7 +835,17 @@ static void load(const char *select, int fallback)
     } else {
         int n = read_dir(s_path, &s_items);
         s_count = n < 0 ? 0 : n;
-        qsort(s_items, s_count, sizeof(*s_items), cmp_entry);
+        if (s_count > 1)
+            qsort(s_items, s_count, sizeof(*s_items), cmp_entry);
+        int need_cjk = 0;
+        for (int i = 0; i < s_count; i++) {
+            FileEntry *e = &s_items[i];
+            for (const char *p = e->name; !need_cjk && *p; p++)
+                if ((u8)*p >= 0x80)
+                    need_cjk = 1;
+        }
+        if (need_cjk)
+            font_ensure_cjk();
         for (int i = 0; i < s_count; i++) {
             FileEntry *e = &s_items[i];
             text_ellipsis(e->shown, sizeof(e->shown), e->name, 0.58f, LIST_W - 130);

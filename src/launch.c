@@ -54,7 +54,7 @@ static int file_exists(const char *path)
 /* spelet ligger i PSP Go:s internminne – ARK startar det då med en egen apitype */
 static int on_ef0(void)
 {
-    return !strncmp(s_path, "ef0:", 4);
+    return !strncasecmp(s_path, "ef0:", 4);
 }
 
 /* Installerad uppdatering i ms0: eller ef0:/PSP/GAME/<DISC_ID>/<name>? (som arkMenu) */

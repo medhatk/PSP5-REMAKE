@@ -412,9 +412,10 @@ void scan_all(EntryList *list, const char *self_path, const char *cache_file, Sc
     if (ms0)
         scan_game_dir(&s, "ms0:/PSP/GAME", self_path, 0, "");
     scan_game_dir(&s, "ef0:/PSP/GAME", self_path, 0, "");
+    int cached_count = s.cached.count;
     scan_free(&s.cached);
 
-    if (cache_file && s.parsed > 0)
+    if (cache_file && (s.parsed > 0 || list->count != cached_count))
         save_cache(list, cache_file);
     if (list->count > 1)
         qsort(list->items, list->count, sizeof(Entry), compare_title);
@@ -466,8 +467,16 @@ static int is_allowed_iso_path(const char *path)
         return 0;
     if (!rel[0] || rel[0] == '/')
         return 0;
-    if (strstr(rel, "..") || strchr(rel, '\\') || strchr(rel, ':') || strstr(rel, "//"))
+    if (strchr(rel, '\\') || strchr(rel, ':') || strstr(rel, "//"))
         return 0;
+    /* Reject "." or ".." path segments without blocking legitimate names containing ".." (e.g. "Wait...What.iso") */
+    for (const char *seg = rel; *seg; ) {
+        const char *sl = strchr(seg, '/');
+        size_t slen = sl ? (size_t)(sl - seg) : strlen(seg);
+        if ((slen == 1 && seg[0] == '.') || (slen == 2 && seg[0] == '.' && seg[1] == '.'))
+            return 0;
+        seg = sl ? sl + 1 : seg + slen;
+    }
     size_t rlen = strlen(rel);
     if (rel[rlen - 1] == '/')
         return 0;

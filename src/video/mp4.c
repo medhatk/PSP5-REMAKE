@@ -522,8 +522,8 @@ static int is_sync(const Track *t, int i)
 static int sync_before(const Track *t, int i)
 {
     if (!t->n_stss)
-        return i;
-    uint32_t want = (uint32_t)i + 1, lo = 0, hi = t->n_stss;
+        return i < 0 ? 0 : i;
+    uint32_t want = (uint32_t)(i < 0 ? 0 : i) + 1, lo = 0, hi = t->n_stss;
     while (lo < hi) {
         uint32_t mid = (lo + hi) / 2;
         if (be32(t->stss + 4 * (size_t)mid) <= want)
@@ -531,7 +531,15 @@ static int sync_before(const Track *t, int i)
         else
             hi = mid;
     }
-    return lo == 0 ? 0 : (int)be32(t->stss + 4 * (size_t)(lo - 1)) - 1;
+    if (lo == 0)
+        return 0;
+    uint32_t s = be32(t->stss + 4 * (size_t)(lo - 1));
+    if (s == 0)
+        return 0;
+    s--;
+    if (t->n_samples && s >= t->n_samples)
+        s = t->n_samples - 1;
+    return (int)s;
 }
 
 /* the sample that is shown or decoded at time t (seconds): the last one that starts at or before it */
@@ -559,7 +567,7 @@ static int read_sample(Mp4 *m, const Track *t, int i, unsigned char *buf, int ca
     int size = sample_size(t, i);
     long long off = sample_offset(t, i);
     FILE *fp = t == &m->a && m->fpa ? m->fpa : m->fp;
-    if (size < 0 || off < 0 || size > cap || fseek(fp, (long)off, SEEK_SET) || fread(buf, 1, (size_t)size, fp) != (size_t)size)
+    if (size < 0 || off < 0 || off > (long long)LONG_MAX || size > cap || fseek(fp, (long)off, SEEK_SET) || fread(buf, 1, (size_t)size, fp) != (size_t)size)
         return -1;
     return size;
 }

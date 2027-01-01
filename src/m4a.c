@@ -384,7 +384,12 @@ void *m4a_cover(const char *path, u32 *size_out)
     if (file < 0)
         return NULL;
     void *buf = NULL;
-    u32 file_size = sceIoLseek32(file, 0, PSP_SEEK_END);
+    int lsz = sceIoLseek32(file, 0, PSP_SEEK_END);
+    if (lsz <= 0) {
+        sceIoClose(file);
+        return NULL;
+    }
+    u32 file_size = (u32)lsz;
     Rd rd, *fd = &rd;
     rd_init(&rd, file);
     Box moov, ilst, covr;
@@ -520,16 +525,22 @@ void m4a_seek(M4a *m, u32 n)
         m->cur = m->nsamples;
         return;
     }
-    u32 first = 0, si = 0;
+    uint64_t first = 0;
+    u32 si = 0;
     for (u32 c = 0; c < m->nchunks && first < m->nsamples; c++) {
         u32 spc = chunk_samples(m, c, &si);
-        if (n < first + spc) {
+        if ((uint64_t)n < first + (uint64_t)spc) {
             u32 off = m->chunk_off[c];
-            for (u32 k = first; k < n; k++)
-                off += sample_size(m, k);
+            u32 delta = n - (u32)first;
+            if (m->fixed_size) {
+                off += (u32)((uint64_t)delta * (uint64_t)m->fixed_size);
+            } else {
+                for (u32 k = (u32)first; k < n; k++)
+                    off += m->sizes[k];
+            }
             m->cur = n;
             m->cur_chunk = c;
-            m->cur_in_chunk = n - first;
+            m->cur_in_chunk = delta;
             m->cur_off = off;
             m->cur_stsc = si;
             return;

@@ -492,10 +492,12 @@ static int run_action(int action, EntryList *list, Ui *ui)
     case SA_USB:
         app_stop(list, ui);
         usb_mode();
-        return 1; /* filer kan ha ändrats – skanna om */
+        return s_running ? 1 : 0; /* filer kan ha ändrats – skanna om, men inte vid avslut */
     case SA_FILES: {
         app_stop(list, ui);
         files_mode();
+        if (!s_running)
+            return 0;
         char open_path[256];
         int open_act = files_take_open(open_path, sizeof(open_path));
         if (open_act == FO_GAME) {
@@ -508,13 +510,15 @@ static int run_action(int action, EntryList *list, Ui *ui)
             else
                 e.type = ENTRY_ISO;
             start_confirmed();
+            if (g_ingame_home)
+                homeplugin_write_cfg();
             set_ingame_mark();
             launch_entry(&e);
             sceIoRemove(INGAME_MARK);
         } else if (open_act == FO_MUSIC) {
             snprintf(s_pending_music, sizeof(s_pending_music), "%s", open_path);
         }
-        return 1;
+        return s_running ? 1 : 0;
     }
     case SA_CLEAR_CACHE:
         app_stop(list, ui);
@@ -580,8 +584,11 @@ static int standby_mode(EntryList *list, Ui *ui, u32 *old, SliderState *slider)
     preview_pause(1);
     sys_keep_awake();
     int orig_br = sys_brightness();
-    if (orig_br > 0 && orig_br <= 3)
-        sys_set_brightness(orig_br - 1); /* auto-dim by 1 step during Standby */
+    int dimmed_br = orig_br;
+    if (orig_br > 0 && orig_br <= 3) {
+        int set_r = sys_set_brightness(orig_br - 1); /* auto-dim by 1 step during Standby */
+        dimmed_br = (set_r >= 0 && set_r <= 3) ? set_r : (orig_br - 1);
+    }
 
     int result = SB_NONE;
     int leaving = 0;
@@ -616,6 +623,7 @@ static int standby_mode(EntryList *list, Ui *ui, u32 *old, SliderState *slider)
         if (slider_poll(slider, dt) < 0 && g_slider_standby) {
             sb_charge_wake = 0;
             if (sb_dark) {
+                ui->seek_dir = ui->seeking = 0;
                 sound_play(SND_SIDE_OUT);
                 result = SB_NONE;
                 break;
@@ -667,8 +675,9 @@ static int standby_mode(EntryList *list, Ui *ui, u32 *old, SliderState *slider)
             if (sb_dark == 2) {
                 gfx_begin(RGBA(0, 0, 0, 255));
                 gfx_end();
+                sceKernelDelayThread(50000);
             } else {
-                sceKernelDelayThread(16000);
+                sceKernelDelayThread(50000);
             }
             continue;
         }
@@ -699,12 +708,18 @@ static int standby_mode(EntryList *list, Ui *ui, u32 *old, SliderState *slider)
         }
 
         ui_draw_standby(ui);
+        /* Throttle idle Standby redraws to ~10 FPS to save battery while staying responsive on input. */
+        if (ui->sb_time > 0.5f && ui->sb_idle >= 5.0f && ui->sb_hint_alpha <= 0.01f &&
+            !ui->sb_power_open && ui->sb_power_anim <= 0.01f && !ui->seeking &&
+            ui->toast_time <= 0.0f && !osd_charge_active())
+            sceKernelDelayThread(80000);
     }
 
-    if (sb_dark == 1)
+    int exiting_power = (result == SB_SLEEP || result == SB_SHUTDOWN);
+    if (sb_dark == 1 && !exiting_power)
         sys_display(1);
-    if (orig_br >= 0 && orig_br <= 3)
-        sys_set_brightness(orig_br); /* restore exact pre-Standby brightness */
+    if (!exiting_power && orig_br >= 0 && orig_br <= 3 && sys_brightness() == dimmed_br)
+        sys_set_brightness(orig_br); /* restore pre-Standby brightness unless user changed it via L/R */
     preview_pause(0);
     *old = in.held;
     return result;
@@ -914,17 +929,25 @@ int main(int argc, char *argv[])
 
         if (in_savedata) {
             UiInput none = { 0, 0, 128, 128 };
-            int close = savedata_update(&in, dt);
+            int home = (in.pressed & PSP_CTRL_HOME) != 0;
+            int close = home ? 1 : savedata_update(&in, dt);
             ui_update(&ui, &none, dt);
             if (close) {
                 savedata_close();
                 in_savedata = 0;
-                if (!in_settings)
+                if (home) {
+                    in_settings = 0;
                     preview_pause(0);
-                if (in_settings)
-                    settings_draw();
-                else
+                    ui_open_cc(&ui);
                     ui_draw(&ui);
+                } else {
+                    if (!in_settings)
+                        preview_pause(0);
+                    if (in_settings)
+                        settings_draw();
+                    else
+                        ui_draw(&ui);
+                }
             } else {
                 savedata_draw();
             }
@@ -980,12 +1003,15 @@ int main(int argc, char *argv[])
         /* Game / App Information: the list stands still while it is open (no UMD refresh), pictures keep loading */
         if (in_info) {
             UiInput none = { 0, 0, 128, 128 };
-            int close = info_update(&in, dt);
+            int home = (in.pressed & PSP_CTRL_HOME) != 0;
+            int close = home ? 1 : info_update(&in, dt);
             ui_update(&ui, &none, dt);
             if (close) {
                 info_close();
                 preview_pause(0);
                 in_info = 0;
+                if (home)
+                    ui_open_cc(&ui);
                 ui_draw(&ui);
             } else {
                 info_draw();

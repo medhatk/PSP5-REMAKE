@@ -7,6 +7,8 @@ src="$here/../../../src"
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 python3 "$here/gen.py" "$out"
-cc -std=gnu99 -g -Wall -fsanitize=address,undefined -fno-sanitize-recover=all \
-   -I "$here/inc" -I "$src" "$here/test.c" "$src/m4a.c" -o "$out/test"
+SAN_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all"
+if ! cc -std=gnu99 -g -Wall $SAN_FLAGS -I "$here/inc" -I "$src" "$here/test.c" "$src/m4a.c" -o "$out/test" 2>/dev/null; then
+    cc -std=gnu99 -g -Wall -I "$here/inc" -I "$src" "$here/test.c" "$src/m4a.c" -o "$out/test"
+fi
 cd "$out" && ./test

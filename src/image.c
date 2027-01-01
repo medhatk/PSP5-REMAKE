@@ -1136,7 +1136,7 @@ static u8 bmp_extract_mask(u32 val, u32 mask)
     if (!m)
         return 0;
     u32 v = (val & mask) >> shift;
-    return (u8)((v * 255u + m / 2u) / m);
+    return (u8)(((u64)v * 255ull + (u64)(m / 2u)) / (u64)m);
 }
 
 static void bmp_unpack_row(const u8 *src, u32 *dst, int w, int bpp, const u32 *pal,
@@ -1890,7 +1890,7 @@ static int load_tiff_file(FILE *fp, int max_w, int max_h, int cover, Image *out,
         return 0;
     }
     u32 ifd_off = tiff_u32(hdr + 4, be);
-    if (fseek(fp, (long)ifd_off, SEEK_SET) != 0) {
+    if (ifd_off > 0x7FFFFFFFu || fseek(fp, (long)ifd_off, SEEK_SET) != 0) {
         info_fail(info, IMG_ERR_CORRUPT, "Corrupt TIFF IFD offset");
         return 0;
     }
@@ -1924,7 +1924,16 @@ static int load_tiff_file(FILE *fp, int max_w, int max_h, int cover, Image *out,
         else if (tag == 258) {
             u32 bc = 0;
             u32 *ba = tiff_read_u32_array(fp, ent, be, &bc);
-            if (ba) { bps = (int)ba[0]; free(ba); }
+            if (ba && bc > 0) {
+                bps = (int)ba[0];
+                for (u32 k = 1; k < bc; k++) {
+                    if ((int)ba[k] != bps) {
+                        bps = -1; /* mixed channel bit depths are unsupported */
+                        break;
+                    }
+                }
+            }
+            free(ba);
         }
         else if (tag == 259) comp = (int)tiff_scalar(ent, be);
         else if (tag == 262) photo = (int)tiff_scalar(ent, be);
@@ -1988,7 +1997,7 @@ static int load_tiff_file(FILE *fp, int max_w, int max_h, int cover, Image *out,
 
     out->w = ow;
     out->h = oh;
-    out->px = malloc((size_t)ow * (size_t)oh * 4u);
+    out->px = calloc((size_t)ow * (size_t)oh, 4u);
     u8 *raw_row = malloc((size_t)row_bytes);
     u32 *rgba_row = malloc((size_t)sw * 4u);
     u8 *zbuf = (comp == 8 || comp == 32946) ? malloc(16384u) : NULL;
@@ -2012,7 +2021,7 @@ static int load_tiff_file(FILE *fp, int max_w, int max_h, int cover, Image *out,
         int strip_rows = (int)rows_per_strip;
         if (sy + strip_rows > sh)
             strip_rows = sh - sy;
-        if (fseek(fp, (long)strip_offs[s], SEEK_SET) != 0) {
+        if (strip_offs[s] > 0x7FFFFFFFu || fseek(fp, (long)strip_offs[s], SEEK_SET) != 0) {
             ok = 0;
             break;
         }
@@ -2398,7 +2407,7 @@ struct GifPlayer {
     int frame_count;
     int loop_limit; /* 0 = infinite, >0 = total plays */
     int loops_done;
-    int finished;
+    volatile int finished;
 
     u32 stream_pos;
     int frame_idx;
@@ -2715,6 +2724,56 @@ static void set_fallback(char *buf, int size, const char *msg)
         snprintf(buf, (size_t)size, "%s", msg ? msg : "");
 }
 
+/* Lightweight streaming check: returns 1 only if the GIF stream has >= 2 image descriptors (0x2C). */
+static int gif_file_has_multi_frames(FILE *fp, u8 packed)
+{
+    long start = 13L;
+    if (packed & 0x80u)
+        start += (long)((1u << ((packed & 7u) + 1u)) * 3u);
+    if (fseek(fp, start, SEEK_SET) != 0)
+        return 0;
+    int frames = 0;
+    for (;;) {
+        int b = fgetc(fp);
+        if (b == EOF || b == 0x3B)
+            break;
+        if (b == 0x21) {
+            if (fgetc(fp) == EOF)
+                break;
+            for (;;) {
+                int sl = fgetc(fp);
+                if (sl == EOF || sl == 0)
+                    break;
+                if (fseek(fp, sl, SEEK_CUR) != 0)
+                    return frames >= 2;
+            }
+        } else if (b == 0x2C) {
+            if (++frames >= 2)
+                return 1;
+            u8 desc[9];
+            if (fread(desc, 1, 9, fp) != 9)
+                break;
+            if (desc[8] & 0x80u) {
+                long lct = (long)((1u << ((desc[8] & 7u) + 1u)) * 3u);
+                if (fseek(fp, lct, SEEK_CUR) != 0)
+                    break;
+            }
+            if (fgetc(fp) == EOF) /* LZW min code size */
+                break;
+            for (;;) {
+                int sl = fgetc(fp);
+                if (sl == EOF || sl == 0)
+                    break;
+                if (fseek(fp, sl, SEEK_CUR) != 0)
+                    return frames >= 2;
+            }
+        } else {
+            break;
+        }
+    }
+    return 0;
+}
+
 GifPlayer *gif_player_open(const char *path, ImageLoadInfo *info,
                            char *fallback_msg, int fallback_msg_size)
 {
@@ -2749,15 +2808,19 @@ GifPlayer *gif_player_open(const char *path, ImageLoadInfo *info,
     }
     u64 fsz = (u64)fsz_l;
 
-    /* Enforce dimension and file-size caps before allocating or decoding. */
+    /* Enforce dimension and file-size caps only for actually animated GIFs (>= 2 frames). */
     if (sw > GIF_ANIM_MAX_W || sh > GIF_ANIM_MAX_H) {
+        int anim = gif_file_has_multi_frames(fp, hdr[10]);
         fclose(fp);
-        set_fallback(fallback_msg, fallback_msg_size, "Static frame: GIF over 480x272");
+        if (anim)
+            set_fallback(fallback_msg, fallback_msg_size, "Static frame: GIF over 480x272");
         return NULL;
     }
     if (fsz > (u64)GIF_ANIM_MAX_FILE) {
+        int anim = gif_file_has_multi_frames(fp, hdr[10]);
         fclose(fp);
-        set_fallback(fallback_msg, fallback_msg_size, "Static frame: GIF over 2 MB");
+        if (anim)
+            set_fallback(fallback_msg, fallback_msg_size, "Static frame: GIF over 2 MB");
         return NULL;
     }
 
@@ -2795,7 +2858,8 @@ GifPlayer *gif_player_open(const char *path, ImageLoadInfo *info,
     u64 prev_bytes = sc.uses_disp3 ? canvas_bytes : 0u;
     u64 tex_bytes = (u64)tex_est_bytes(sw, sh) * 2u;
     u64 lzw_bytes = 4096u * (sizeof(u16) + 2u);
-    u64 work_ram = fsz + canvas_bytes + prev_bytes + tex_bytes + lzw_bytes + (u64)sizeof(GifPlayer);
+    u64 stack_bytes = 32u * 1024u; /* worker thread stack */
+    u64 work_ram = fsz + canvas_bytes + prev_bytes + tex_bytes + lzw_bytes + stack_bytes + (u64)sizeof(GifPlayer);
     if (work_ram > (u64)GIF_ANIM_MAX_MEM) {
         free(file_data);
         set_fallback(fallback_msg, fallback_msg_size, "Static frame: GIF over 4 MB RAM");

@@ -93,7 +93,7 @@ static struct {
 } S;
 
 /* valtexter byggs om när språket ändras */
-static const char *const OPT_CLOCK[] = { "Auto", "133 MHz", "222 MHz", "333 MHz", "383 MHz", "403 MHz", "423 MHz", "443 MHz" };
+static const char *OPT_CLOCK[8];
 static const char *OPT_HIGHMEM[5], *OPT_MSCACHE[4], *OPT_INFERNO[3], *OPT_LOGOS[4], *OPT_PICS[4];
 static const char *OPT_UMDREG[4], *OPT_VSHREG[14], *OPT_LANG[LANG_COUNT], *OPT_BATTERY[3];
 static const char *OPT_SCREEN_OFF[5], *OPT_AUTO_SLEEP[5], *OPT_AUTO_STANDBY[4]; /* minuter: se config.h */
@@ -113,6 +113,7 @@ static unsigned char s_wall_sel;
 static void build_options(void)
 {
     const char *off = L(S_OFF), *all = L(S_ALL), *def = L(S_STANDARD);
+    const char *clock[] = { L(S_AUTO), "133 MHz", "222 MHz", "333 MHz", "383 MHz", "403 MHz", "423 MHz", "443 MHz" };
     const char *highmem[] = { off, def, L(S_AUTO), "+16 MiB", "Max" };
     const char *mscache[] = { off, "4 KiB", "8 KiB", "16 KiB" };
     const char *inferno[] = { off, "LRU", "RR" };
@@ -122,6 +123,7 @@ static void build_options(void)
     const char *vsh[] = { def, L(S_R_JAPAN), L(S_R_AMERICA), L(S_R_EUROPE), L(S_R_KOREA), L(S_R_UK),
                           L(S_R_LATAM), L(S_R_AUSTRALIA), L(S_R_HONGKONG), L(S_R_TAIWAN), L(S_R_RUSSIA),
                           L(S_R_CHINA), "Debug I", "Debug II" };
+    memcpy(OPT_CLOCK, clock, sizeof(clock));
     memcpy(OPT_HIGHMEM, highmem, sizeof(highmem));
     memcpy(OPT_MSCACHE, mscache, sizeof(mscache));
     memcpy(OPT_INFERNO, inferno, sizeof(inferno));
@@ -491,35 +493,37 @@ static void build(int rebuild)
     c->items[c->count - 1].immediate = 1;
     choice(c, L(S_LANGUAGE), &g_lang_setting, OPT_LANG, LANG_COUNT);
     c->items[c->count - 1].own = 1;
-    toggle(c, L(S_BOOT_PSP5), &g_cfw.launcher);
-    action(c, L(S_USB_MODE), SA_USB, 0);
+    if (sys_has_ark())
+        toggle(c, L(S_BOOT_PSP5), &g_cfw.launcher);
     subpage(c, L(S_DATETIME), SUB_DATETIME, NULL);
     /* Reading device free space can block on a missing or busy memory stick.
      * Query it only when the Storage subpage is opened. */
     subpage(c, L(S_STORAGE), SUB_STORAGE, NULL);
     action(c, L(S_SAVEDATA), SA_SAVEDATA, 0);
     action(c, L(S_CLEAR_CACHE), SA_CLEAR_CACHE, 0);
-    if (!psp1000)
-        toggle(c, L(S_USB_CHARGE), &g_cfw.usbcharge);
-    toggle(c, L(S_WPA2), &g_cfw.wpa2);
-    choice(c, L(S_SKIP_LOGOS), &g_cfw.skiplogos, OPT_LOGOS, N(OPT_LOGOS));
-    choice(c, L(S_HIDE_PICS), &g_cfw.hidepics, OPT_PICS, N(OPT_PICS));
-    toggle(c, L(S_HIDE_MAC), &g_cfw.hidemac);
-    toggle(c, L(S_HIDE_DLC), &g_cfw.hidedlc);
-    toggle(c, L(S_NO_LED), &g_cfw.noled);
-    if (go) {
-        /* PSP Go: ingen UMD-läsare, men Pausa spel (som i arkMenu) */
-        toggle(c, L(S_NO_PAUSE), &g_cfw.disablepause);
-        toggle(c, L(S_HIB_BLOCK), &g_cfw.hibblock);
-    } else {
-        toggle(c, L(S_NO_UMD), &g_cfw.noumd);
+    if (sys_has_ark()) {
+        if (!psp1000)
+            toggle(c, L(S_USB_CHARGE), &g_cfw.usbcharge);
+        toggle(c, L(S_WPA2), &g_cfw.wpa2);
+        choice(c, L(S_SKIP_LOGOS), &g_cfw.skiplogos, OPT_LOGOS, N(OPT_LOGOS));
+        choice(c, L(S_HIDE_PICS), &g_cfw.hidepics, OPT_PICS, N(OPT_PICS));
+        toggle(c, L(S_HIDE_MAC), &g_cfw.hidemac);
+        toggle(c, L(S_HIDE_DLC), &g_cfw.hidedlc);
+        toggle(c, L(S_NO_LED), &g_cfw.noled);
+        if (go) {
+            /* PSP Go: ingen UMD-läsare, men Pausa spel (som i arkMenu) */
+            toggle(c, L(S_NO_PAUSE), &g_cfw.disablepause);
+            toggle(c, L(S_HIB_BLOCK), &g_cfw.hibblock);
+        } else {
+            toggle(c, L(S_NO_UMD), &g_cfw.noumd);
+        }
+        toggle(c, L(S_NO_ANALOG), &g_cfw.noanalog);
+        if (!ark4)
+            toggle(c, L(S_VITA_MUTE), &g_cfw.vitamute);
+        toggle(c, L(S_QA_FLAGS), &g_cfw.qaflags);
+        choice(c, L(S_UMD_REGION), &g_cfw.regionchange, OPT_UMDREG, N(OPT_UMDREG));
+        choice(c, L(S_XMB_REGION), &g_cfw.vshregion, OPT_VSHREG, N(OPT_VSHREG));
     }
-    toggle(c, L(S_NO_ANALOG), &g_cfw.noanalog);
-    if (!ark4)
-        toggle(c, L(S_VITA_MUTE), &g_cfw.vitamute);
-    toggle(c, L(S_QA_FLAGS), &g_cfw.qaflags);
-    choice(c, L(S_UMD_REGION), &g_cfw.regionchange, OPT_UMDREG, N(OPT_UMDREG));
-    choice(c, L(S_XMB_REGION), &g_cfw.vshregion, OPT_VSHREG, N(OPT_VSHREG));
 
     c = &s_cats[CAT_THEME];
     c->name = L(S_CAT_THEME);
@@ -632,7 +636,7 @@ static void build(int rebuild)
     action(c, L(S_RECOVERY), SA_RECOVERY, 1);
 
     c = &s_cats[CAT_ABOUT];
-    c->name = "About PSP";
+    c->name = L(S_CAT_INFO);
 
     memset(s_sub, 0, (SUB_COUNT - 1) * sizeof(*s_sub));
     c = &s_sub[SUB_DATETIME - 1];

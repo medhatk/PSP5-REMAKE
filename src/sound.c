@@ -141,6 +141,8 @@ static inline int ima_decode_sample(Voice *vo, int pos)
     return (pred * vo->gain_q8) >> 8;
 }
 
+static volatile u32 s_mix_epoch;
+
 static int audio_thread(SceSize args, void *argp)
 {
     int buf = 0, tail = 0;
@@ -154,6 +156,8 @@ static int audio_thread(SceSize args, void *argp)
             tail--;
         } else {
             s_fade = 0;
+            __sync_synchronize();
+            s_mix_epoch++;
             sceKernelDelayThread(4000);
             continue;
         }
@@ -186,6 +190,8 @@ static int audio_thread(SceSize args, void *argp)
                 s_voices[v].active = 0;
         }
         int vol = s_vol_table[g_sound_vol <= 10 ? g_sound_vol : 10];
+        __sync_synchronize();
+        s_mix_epoch++;
         sceAudioOutputPannedBlocking(s_channel, vol, vol, out);
     }
     return 0;
@@ -294,8 +300,11 @@ static void sound_free_custom(void)
         }
     }
     if (stopped_any && s_thread >= 0) {
-        __asm__ volatile("" ::: "memory");
-        sceKernelDelayThread(20000); /* let mixer finish any in-flight block */
+        u32 ep = s_mix_epoch;
+        __sync_synchronize();
+        /* Wait until audio_thread completes at least one full pass after seeing active = 0. */
+        for (int i = 0; i < 50 && s_mix_epoch == ep && !s_quit; i++)
+            sceKernelDelayThread(2000);
     }
     for (int i = 0; i < SND_COUNT; i++) {
         free(s_custom[i].data);

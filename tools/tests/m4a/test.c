@@ -60,13 +60,15 @@ static void check_frames(const char *path, u32 rate, int channels)
 static void check_tags(const char *path)
 {
     u32 size, cover_size = 0;
-    char title[96] = "", artist[64] = "", album[64] = "";
-    int track = 0;
+    char title[96] = "", artist[64] = "", album_artist[64] = "", album[64] = "";
+    u16 track = 0, year = 0;
     SceUID fd = open_file(path, &size);
-    assert(m4a_read_tags(fd, size, title, sizeof(title), artist, sizeof(artist), album, sizeof(album), &track));
+    assert(m4a_read_tags(fd, size, title, sizeof(title), artist, sizeof(artist),
+                         album_artist, sizeof(album_artist), album, sizeof(album), &track, &year));
     sceIoClose(fd);
     assert(!strcmp(title, "Låt åäö"));
     assert(!strcmp(artist, "Album Artist")); /* inget ©ART: albumartisten */
+    assert(!strcmp(album_artist, "Album Artist"));
     assert(!strcmp(album, "Album"));         /* mellanslagen runt om bort */
     assert(track == 7);
     unsigned char *cover = m4a_cover(path, &cover_size);
@@ -81,10 +83,11 @@ static void try_file(const unsigned char *data, u32 n)
     fwrite(data, 1, n, f);
     fclose(f);
     u32 size, off, len;
-    char title[96] = "", artist[64] = "", album[64] = "";
-    int track = 0;
+    char title[96] = "", artist[64] = "", album_artist[64] = "", album[64] = "";
+    u16 track = 0, year = 0;
     SceUID fd = open_file("broken.m4a", &size);
-    m4a_read_tags(fd, size, title, sizeof(title), artist, sizeof(artist), album, sizeof(album), &track);
+    m4a_read_tags(fd, size, title, sizeof(title), artist, sizeof(artist),
+                  album_artist, sizeof(album_artist), album, sizeof(album), &track, &year);
     M4a m;
     if (m4a_open(&m, fd, size) == 0) {
         for (int k = 0; k < 100000 && m4a_next(&m, &off, &len); k++)
@@ -129,17 +132,19 @@ int main(void)
     check_tags("tail.m4a");
 
     u32 size;
-    char title[96] = "", artist[64] = "", album[64] = "";
-    int track = 0;
+    char title[96] = "", artist[64] = "", album_artist[64] = "", album[64] = "";
+    u16 track = 0, year = 0;
     SceUID fd = open_file("notags.m4a", &size);
-    assert(m4a_read_tags(fd, size, title, sizeof(title), artist, sizeof(artist), album, sizeof(album), &track));
-    assert(!title[0] && !artist[0] && !album[0] && !track);
+    assert(m4a_read_tags(fd, size, title, sizeof(title), artist, sizeof(artist),
+                         album_artist, sizeof(album_artist), album, sizeof(album), &track, &year));
+    assert(!title[0] && !artist[0] && !album_artist[0] && !album[0] && !track && !year);
     sceIoClose(fd);
     assert(!m4a_cover("notags.m4a", &size));
 
     fd = open_file("alac.m4a", &size); /* ALAC: inte AAC, listas inte */
     M4a m;
-    assert(!m4a_read_tags(fd, size, title, sizeof(title), artist, sizeof(artist), album, sizeof(album), &track));
+    assert(!m4a_read_tags(fd, size, title, sizeof(title), artist, sizeof(artist),
+                          album_artist, sizeof(album_artist), album, sizeof(album), &track, &year));
     assert(m4a_open(&m, fd, size) < 0);
     sceIoClose(fd);
 
