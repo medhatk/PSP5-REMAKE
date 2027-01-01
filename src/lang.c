@@ -1006,9 +1006,10 @@ void lang_apply(void)
 
 const char *L(StrId id)
 {
-    if (id >= S_COUNT)
+    if ((int)id < 0 || id >= S_COUNT)
         return "";
-    const char *s = T[id][s_lang - 1];
+    int idx = (s_lang >= 1 && s_lang < LANG_COUNT) ? s_lang - 1 : 0;
+    const char *s = T[id][idx];
     return s ? s : T[id][LANG_EN - 1];
 }
 
@@ -1026,9 +1027,14 @@ const char *lang_code(int id)
 
 int lang_from_code(const char *code)
 {
-    for (int i = 0; i < LANG_COUNT; i++)
-        if (!strncmp(code, CODES[i], strlen(CODES[i])))
+    if (!code)
+        return LANG_AUTO;
+    for (int i = 0; i < LANG_COUNT; i++) {
+        size_t len = strlen(CODES[i]);
+        if (!strncmp(code, CODES[i], len) &&
+            (code[len] == 0 || code[len] == '\r' || code[len] == '\n' || code[len] == ' ' || code[len] == '\t'))
             return i;
+    }
     return LANG_AUTO;
 }
 

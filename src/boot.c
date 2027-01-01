@@ -9,7 +9,6 @@
 #include "gfx.h"
 #include "sound.h"
 #include "testrun.h"
-#include "logo.h"
 #include "psp_boot_logo.h"
 
 #define T_END        4.80f
@@ -30,7 +29,7 @@ typedef struct {
 } DustPt;
 
 static DustPt s_glow[GLOW_COUNT], s_dust[DUST_COUNT], s_spark[SPARK_COUNT];
-static Texture *s_logo, *s_psp_logo;
+static Texture *s_psp_logo;
 
 static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
 static float smooth(float t) { t = clampf(t, 0, 1); return t * t * (3 - 2 * t); }
@@ -40,34 +39,6 @@ static float rnd(void)
 {
     s_seed = s_seed * 1664525u + 1013904223u;
     return (s_seed >> 8) / 16777216.0f;
-}
-
-/* --- Scanning screen logo (used by ui_draw_scanning in ui.c) --- */
-
-Texture *logo_texture(void)
-{
-    if (s_logo)
-        return s_logo;
-    s_logo = tex_create(LOGO_W, LOGO_H, GU_PSM_5650);
-    if (!s_logo)
-        return NULL;
-    u16 *px = s_logo->data;
-    for (int y = 0; y < LOGO_H; y++)
-        memcpy(px + y * s_logo->stride, LOGO_PX + y * LOGO_W, LOGO_W * 2);
-    tex_flush(s_logo);
-    return s_logo;
-}
-
-void logo_draw(float cx, float cy, u32 color)
-{
-    Texture *t = logo_texture();
-    gfx_tex_1to1(t, cx - LOGO_W / 2.0f, cy - LOGO_H / 2.0f, color);
-}
-
-void logo_free(void)
-{
-    tex_free(s_logo);
-    s_logo = NULL;
 }
 
 /* --- Boot screen PSP wordmark (alpha-masked white texture) --- */
@@ -277,7 +248,6 @@ void boot_run(volatile int *running, volatile int *ready)
     sound_wait(400);
     tex_free(s_psp_logo);
     s_psp_logo = NULL;
-    logo_free();
 #ifndef PSP5_TEST
     sound_release(SND_BOOT);
 #endif

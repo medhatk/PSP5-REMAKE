@@ -21,6 +21,7 @@
 #include "theme.h"
 #include "umd.h"
 #include "ui.h"
+#include "util.h"
 
 #define TITLE_Y     34.0f
 #define LEFT_X      24.0f
@@ -186,18 +187,6 @@ static int measure_poll(unsigned long long *bytes, unsigned *files)
 
 /* ---------------------------------------------------------------------- */
 
-static void fmt_size(char *out, int size, unsigned long long b)
-{
-    if (b >= 1024ull * 1024 * 1024)
-        snprintf(out, size, "%.1f GB", (float)b / (1024.0f * 1024.0f * 1024.0f));
-    else if (b >= 1024ull * 1024)
-        snprintf(out, size, "%.1f MB", (float)b / (1024.0f * 1024.0f));
-    else if (b >= 1024)
-        snprintf(out, size, "%u KB", (unsigned)(b / 1024));
-    else
-        snprintf(out, size, "%u B", (unsigned)b);
-}
-
 static Row *add_row(const char *label, const char *value)
 {
     if (s_n >= MAX_ROWS)
@@ -251,7 +240,7 @@ static void location_rows(const Entry *e)
     char value[96];
     if (dev_space(e->path, &free_b)) {
         char num[24], free_text[48];
-        fmt_size(num, sizeof(num), free_b);
+        util_fmt_size(num, sizeof(num), free_b);
         snprintf(free_text, sizeof(free_text), L(S_F_FREE), num);
         snprintf(value, sizeof(value), "%s, %s", name, free_text);
     } else {
@@ -312,13 +301,13 @@ static void iso_rows(const Entry *e)
     add_row(L(S_I_TYPE), buf);
     location_rows(e);
 
-    fmt_size(num, sizeof(num), e->file_size);
+    util_fmt_size(num, sizeof(num), e->file_size);
     add_row(L(S_I_SIZE), num);
     if (packed) { /* the unpacked size: 64 bits at 8 in a CSO/ZSO, 32 bits at 4 in a DAX */
         u64 total = magic == DAX_MAGIC ? le32(head + 4) : (u64)le32(head + 8) | ((u64)le32(head + 12) << 32);
         if (total) {
             char pct[24];
-            fmt_size(num, sizeof(num), total);
+            util_fmt_size(num, sizeof(num), total);
             add_row(L(S_I_UNCOMPRESSED), num);
             snprintf(pct, sizeof(pct), "%u %%", (unsigned)((u64)e->file_size * 100 / total));
             add_row(L(S_I_COMPRESSION), pct);
@@ -358,7 +347,7 @@ static void pbp_rows(const Entry *e)
     if (sceIoGetstat(e->path, &st) >= 0)
         total = (u32)st.st_size;
     char num[24];
-    fmt_size(num, sizeof(num), total);
+    util_fmt_size(num, sizeof(num), total);
     add_row(L(S_I_SIZE), num);
     if (add_row(L(S_I_CONTENTS), "..."))
         S.measure_row = s_n - 1;
@@ -495,7 +484,7 @@ int info_update(const UiInput *in, float dt)
         if (measure_poll(&bytes, &files)) {
             char num[24], text[160];
             Row *r = &s_rows[S.measure_row];
-            fmt_size(num, sizeof(num), bytes);
+            util_fmt_size(num, sizeof(num), bytes);
             snprintf(text, sizeof(text), L(S_I_SIZE_FILES), num, (int)files);
             snprintf(r->value, sizeof(r->value), "%s", text);
             layout_row(r);

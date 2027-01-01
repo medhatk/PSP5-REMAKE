@@ -159,9 +159,6 @@ typedef struct {
     Entry del_entry;     /* Entry snapshot so confirm never re-indexes */
     u64 del_size;        /* real file size from sceIoGetstat */
 
-    /* spelets logga (PIC0) – laddas och tonas in med bakgrunden */
-    Texture *logo_cur;
-
     /* kategorier (mappar i ISO/ och PSP/GAME/): filter per flik, 0 = alla */
     int cat[TAB_COUNT];
     int cat_open;        /* SELECT: kategoriväljaren */

@@ -1048,7 +1048,11 @@ static char s_desc[MAX_DESC_LINES][160];
 static int utf8_len(const char *p)
 {
     unsigned char c = (unsigned char)*p;
-    return c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+    int want = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+    int n = 1;
+    while (n < want && p[n])
+        n++;
+    return n;
 }
 
 /* Radbryter beskrivningen till högerspaltens bredd. Bryter vid mellanslag, och

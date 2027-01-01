@@ -457,50 +457,6 @@ Texture *art_load_bg(const Entry *e)
     return t;
 }
 
-/* PIC0 som spelets logga: genomskinliga kanter skärs bort, så att själva loggan fyller rutan */
-Texture *art_load_logo(const Entry *e)
-{
-    if (!e->pic0_size)
-        return NULL;
-    char path[256];
-    cache_path(e, "p0", path, sizeof(path));
-    Texture *t = ntx_load(path);
-    if (t)
-        return t;
-
-    Image img;
-    if (!decode_embedded(e, e->pic0_offset, e->pic0_size, "PIC0.PNG", &img))
-        return NULL;
-    int x0 = img.w, y0 = img.h, x1 = -1, y1 = -1;
-    for (int y = 0; y < img.h; y++)
-        for (int x = 0; x < img.w; x++)
-            if ((img.px[y * img.w + x] >> 24) > 16) {
-                if (x < x0) x0 = x;
-                if (x > x1) x1 = x;
-                if (y < y0) y0 = y;
-                if (y > y1) y1 = y;
-            }
-    int cw = x1 - x0 + 1, ch = y1 - y0 + 1;
-    Image crop = { cw, ch, cw > 0 && ch > 0 ? malloc(cw * ch * 4) : NULL };
-    if (crop.px) {
-        for (int y = 0; y < ch; y++)
-            memcpy(crop.px + y * cw, img.px + (y + y0) * img.w + x0, cw * 4);
-        int w = LOGO_W, h = ch * LOGO_W / cw; /* behåll formatet, rymmas i LOGO_W×LOGO_H */
-        if (h > LOGO_H) {
-            h = LOGO_H;
-            w = cw * LOGO_H / ch;
-        }
-        if (w > 0 && h > 0 && fit(&crop, w, h)) {
-            t = img_to_texture(&crop, GU_PSM_8888);
-            if (t)
-                ntx_save(path, t);
-        }
-        img_free(&crop);
-    }
-    img_free(&img);
-    return t;
-}
-
 Texture *art_load_icon_file(const char *file)
 {
     SceUID fd = sceIoOpen(file, PSP_O_RDONLY, 0);

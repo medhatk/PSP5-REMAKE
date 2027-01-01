@@ -8,6 +8,7 @@
 #include "sfo.h"
 #include "iso.h"
 #include "system.h"
+#include "util.h"
 
 #define MAX_SFO_SIZE (64 * 1024)
 #define MAX_ISO_DEPTH 2 /* ISO-mappen + två nivåer undermappar (kategori/undermapp) */
@@ -173,10 +174,6 @@ static void add_iso(ScanState *s, const char *path, const char *name, u32 size, 
     if (iso_find(&r, "PSP_GAME/PIC1.PNG", &f)) {
         e->pic_offset = f.offset;
         e->pic_size = f.size;
-    }
-    if (iso_find(&r, "PSP_GAME/PIC0.PNG", &f)) {
-        e->pic0_offset = f.offset;
-        e->pic0_size = f.size;
     }
     if (iso_find(&r, "PSP_GAME/ICON1.PMF", &f)) {
         e->vid_offset = f.offset;
@@ -511,34 +508,11 @@ int entry_iso_validate(const Entry *e, u64 *out_size)
     return 1;
 }
 
-static void clear_readonly(const char *path)
-{
-    SceIoStat st;
-    memset(&st, 0, sizeof(st));
-    if (sceIoGetstat(path, &st) < 0)
-        return;
-    st.st_mode |= 0777;
-    st.st_attr &= ~0x01u; /* FAT read-only bit */
-    sceIoChstat(path, &st,
-#ifdef FIO_CST_MODE
-                FIO_CST_MODE
-#else
-                0x0001
-#endif
-                |
-#ifdef FIO_CST_ATTR
-                FIO_CST_ATTR
-#else
-                0x0002
-#endif
-    );
-}
-
 static int remove_file_retry(const char *path)
 {
     if (sceIoRemove(path) >= 0)
         return 1;
-    clear_readonly(path);
+    util_clear_readonly(path);
     return sceIoRemove(path) >= 0;
 }
 

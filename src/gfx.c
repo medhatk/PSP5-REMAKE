@@ -48,6 +48,8 @@ static int pow2(int v)
 
 Texture *tex_create(int w, int h, int psm)
 {
+    if (w <= 0 || h <= 0 || w > 512 || h > 512)
+        return NULL;
     Texture *t = calloc(1, sizeof(Texture));
     if (!t)
         return NULL;
@@ -852,7 +854,16 @@ void gfx_dot(float cx, float cy, float r, u32 color, int soft)
 
 void gfx_clip(float x, float y, float w, float h)
 {
-    sceGuScissor((int)x, (int)y, (int)w, (int)h);
+    int ix = (int)x, iy = (int)y, iw = (int)w, ih = (int)h;
+    if (ix < 0) { iw += ix; ix = 0; }
+    if (iy < 0) { ih += iy; iy = 0; }
+    if (ix > SCREEN_W) ix = SCREEN_W;
+    if (iy > SCREEN_H) iy = SCREEN_H;
+    if (iw < 0) iw = 0;
+    if (ih < 0) ih = 0;
+    if (ix + iw > SCREEN_W) iw = SCREEN_W - ix;
+    if (iy + ih > SCREEN_H) ih = SCREEN_H - iy;
+    sceGuScissor(ix, iy, iw, ih);
 }
 
 void gfx_clip_reset(void)

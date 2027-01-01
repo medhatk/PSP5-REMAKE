@@ -27,8 +27,8 @@
 #include "testrun.h"
 #include "datetime.h"
 #include "settings.h" /* SA_* för Control Center */
-#include "boot.h"      /* psp5-loggan */
 #include "icons.h"     /* sök- och inställningsikonerna */
+#include "util.h"
 #include "iso.h"       /* UMD Video-ISO:er i Videor */
 #include "umd.h"
 #include "arkcfg.h"
@@ -1134,8 +1134,7 @@ void ui_relist_removed(Ui *ui, int removed_idx)
     if (ui->bg_index == removed_idx) {
         tex_free(ui->bg_old);
         tex_free(ui->bg_cur);
-        tex_free(ui->logo_cur);
-        ui->bg_old = ui->bg_cur = ui->logo_cur = NULL;
+        ui->bg_old = ui->bg_cur = NULL;
         ui->bg_index = -1;
         ui->bg_fade = 1.0f;
     } else if (ui->bg_index > removed_idx) {
@@ -1406,8 +1405,6 @@ void ui_free(Ui *ui)
     tex_free(ui->bg_old);
     tex_free(ui->bg_cur);
     ui->bg_old = ui->bg_cur = NULL;
-    tex_free(ui->logo_cur);
-    ui->logo_cur = NULL;
     tex_free(ui->cat_bg);
     ui->cat_bg = NULL;
     ui->cat_bg_for = -1;
@@ -1509,19 +1506,16 @@ static void update_background(Ui *ui, float dt)
 {
     int sel = g_theme_art ? ui_selected(ui) : -1; /* bilderna avstängda: bara temats yta */
     int idx;
-    Texture *tex, *logo;
-    if (loader_take_bg(&idx, &tex, &logo)) {
+    Texture *tex;
+    if (loader_take_bg(&idx, &tex)) {
         if (idx == sel && idx != ui->bg_index) {
             tex_free(ui->bg_old);
-            tex_free(ui->logo_cur); /* loggan tonas bara in – den gamla hör till ett annat kort */
             ui->bg_old = ui->bg_cur;
             ui->bg_cur = tex;
-            ui->logo_cur = logo;
             ui->bg_index = idx;
             ui->bg_fade = 0;
         } else {
             tex_free(tex); /* hann flytta vidare */
-            tex_free(logo);
         }
     }
     if (ui->still >= BG_DELAY && sel >= 0 && ui->bg_index != sel)
@@ -1532,10 +1526,6 @@ static void update_background(Ui *ui, float dt)
         ui->bg_cur = NULL;
         ui->bg_index = -1;
         ui->bg_fade = 0;
-    }
-    if (sel < 0 && ui->logo_cur) {
-        tex_free(ui->logo_cur);
-        ui->logo_cur = NULL;
     }
     ui->bg_fade = clampf(ui->bg_fade + dt * BG_FADE * (g_reduce_motion ? 3.5f : 1.0f), 0, 1);
     if (ui->bg_fade >= 1 && ui->bg_old) {
@@ -4684,23 +4674,6 @@ static void draw_top_bar(Ui *ui)
                                ui_art_alpha(ui));
 }
 
-/* Placering för kortet på avståndet d från markeringen (0 = valt). */
-static void card_geometry(float d, float *x, float *w, float *h, float *y)
-{
-    float t = clampf(fabsf(d), 0, 1);
-    *w = lerpf(BIG_W, SMALL_W, t);
-    *h = lerpf(BIG_H, SMALL_H, t);
-    *y = lerpf(ROW_Y, ROW_Y + 3, t);
-    if (d >= 1)
-        *x = SMALL_X + (d - 1) * STEP;
-    else if (d >= 0)
-        *x = lerpf(MARGIN, SMALL_X, d);
-    else if (d > -1)
-        *x = lerpf(MARGIN, MARGIN - STEP, -d);
-    else
-        *x = MARGIN - STEP + (d + 1) * STEP;
-}
-
 static void draw_card(Ui *ui, int list_index, float x, float y, float w, float h, float focus, float alpha, float art_a,
                       u32 focus_glow)
 {
@@ -4775,67 +4748,6 @@ static void draw_library_card_r(Ui *ui, float x, float y, float w, float h, floa
                      : RGBA(240, 242, 248, (int)((185 + 65 * focus) * alpha));
     draw_large_mask_icon(UI_ICON_LIBRARY_GAME, cx, cy, 54.0f * s, ic);
 
-}
-
-static void draw_library_card(Ui *ui, float x, float y, float w, float h, float focus, float alpha)
-{
-    float r = lerpf(5.0f, BIG_R, (w - SMALL_W) / (BIG_W - SMALL_W));
-    draw_library_card_r(ui, x, y, w, h, r, focus, alpha);
-}
-
-static void draw_row(Ui *ui)
-{
-    const LoaderView *v = view(ui);
-    const Theme *th = theme_cur();
-    float art_a = ui_art_alpha(ui);
-    float launch = ui->launch < 0 || ui->launch_from_popup ? 0 : smooth(ui->launch);
-    float row_alpha = ui->intro * smooth(ui->tab_anim);
-    int has_lib = row_has_library_card(ui->tab, v->count);
-    int total = has_lib ? v->count + 1 : v->count; /* +1 för Spelbibliotek-kortet längst till höger */
-    int first = (int)floorf(ui->pos) - 2, last = (int)floorf(ui->pos) + 8;
-    if (first < 0) first = 0;
-    if (last > total - 1) last = total - 1;
-
-    /* närmast markeringen ritas sist, så att det stora kortet hamnar överst */
-    int nearest = (int)floorf(ui->pos + 0.5f);
-    for (int pass = 0; pass < 2; pass++) {
-        for (int p = last; p >= first; p--) {
-            if ((p == nearest) != (pass == 1))
-                continue;
-            float d = p - ui->pos;
-            float x, y, w, h;
-            card_geometry(d, &x, &w, &h, &y);
-            float focus = 1 - clampf(fabsf(d), 0, 1);
-            float alpha = row_alpha * (d < -0.5f ? clampf(1.5f + d, 0, 1) : 1); /* bleknar ut åt vänster */
-            if (p == ui->sel[ui->tab] && launch > 0) {
-                /* startanimation: kortet växer mot skärmens mitt */
-                float grow = 1 + launch * 1.6f;
-                float cx = lerpf(x + w / 2, SCREEN_W / 2, launch), cy = lerpf(y + h / 2, SCREEN_H / 2, launch);
-                w *= grow;
-                h *= grow;
-                x = cx - w / 2;
-                y = cy - h / 2;
-            } else {
-                alpha *= 1 - launch;
-            }
-            if (x > SCREEN_W || x + w < 0 || alpha <= 0.01f)
-                continue;
-            if (has_lib && p == v->count) {
-                draw_library_card(ui, x, y, w, h, focus, alpha);
-                continue;
-            }
-            if (ui->moving && p == ui->sel[ui->tab]) { /* Flytta: kortet lyfts, med pilar åt båda hållen */
-                y -= 5;
-                float ay = y + h / 2, pa = alpha * (0.6f + 0.4f * sinf(ui->time * 5));
-                float l[6] = { x - 13, ay, x - 7, ay - 6, x - 7, ay + 6 };
-                float r[6] = { x + w + 13, ay, x + w + 7, ay - 6, x + w + 7, ay + 6 };
-                u32 arr = ink_over_art(th, th->ink ? th->ink->fg_hi : LIGHT, LIGHT, art_a);
-                gfx_fan(x - 9, ay, l, 3, with_alpha(arr, pa));
-                gfx_fan(x + w + 9, ay, r, 3, with_alpha(arr, pa));
-            }
-            draw_card(ui, v->idx[p], x, y, w, h, focus, alpha, art_a, 0);
-        }
-    }
 }
 
 /* Games-skärmen: ett valt spel till vänster och fem nästa spel till höger.
@@ -5181,104 +5093,6 @@ static const char *type_name(u32 t)
     case ENTRY_UMD:      return "UMD";
     }
     return "";
-}
-
-static void draw_details(Ui *ui)
-{
-    const Theme *th = theme_cur();
-    float art_a = ui_art_alpha(ui);
-    float fade = ui->intro * smooth(ui->tab_anim) * (ui->launch < 0 ? 1 : 1 - smooth(ui->launch * 2));
-    if (fade <= 0)
-        return;
-
-    u32 title_col = ink_over_art(th, th->ink ? th->ink->text : TEXT_MAIN, TEXT_MAIN, art_a);
-    u32 dim_col = ink_over_art(th, th->ink ? th->ink->text_dim : TEXT_DIM, TEXT_DIM, art_a);
-
-    /* Spelbibliotek-kortet längst till höger i Spel-raden */
-    if (ui->tab == TAB_GAMES && row_has_library_card(ui->tab, view(ui)->count) && ui->sel[TAB_GAMES] == view(ui)->count) {
-        float la = smooth(ui->label_anim);
-        text_draw(SMALL_X + (1 - la) * 8, LABEL_Y, ui->label_size, 0, with_alpha(title_col, la * fade),
-                  ALIGN_LEFT, ui->label);
-        const char *badge = "LIB";
-        float bw = text_width(0.5f, 1, badge) + 12, y = 206;
-        gfx_round_rect(MARGIN, y, bw, 15, 3, with_alpha(THEME_INK(th, pill_fill, LIGHT), 0.92f * fade));
-        text_draw(MARGIN + bw / 2, y + 11, 0.5f, 1, with_alpha(THEME_INK(th, pill_ink, DARK), fade), ALIGN_CENTER, badge);
-        char cnt[32];
-        snprintf(cnt, sizeof(cnt), "%d", ui->views[TAB_LIBRARY].count);
-        text_draw(MARGIN + bw + 8, y + 11.5f, 0.62f, 0, with_alpha(dim_col, fade), ALIGN_LEFT, cnt);
-
-        const char *open = L(S_F_OPEN);
-        float bx = MARGIN, by = 233, bh = 26;
-        float tw = text_width(0.66f, 0, open);
-        float w = 8 + 16 + 8 + tw + 14;
-        gfx_glow(bx, by + 2, w, bh, 6, RGBA(0, 0, 0, (int)(110 * fade)));
-        gfx_round_rect(bx, by, w, bh, bh / 2, with_alpha(THEME_INK(th, pill_fill, LIGHT), 0.95f * fade));
-        theme_button(th, bx + 16, by + bh / 2, 8, ui->confirm_circle ? BTN_CIRCLE : BTN_CROSS, 1,
-                     with_alpha(DARK, fade), with_alpha(LIGHT, fade));
-        text_draw(bx + 32, by + 17.5f, 0.66f, 0, with_alpha(THEME_INK(th, pill_ink, DARK), fade), ALIGN_LEFT, open);
-        return;
-    }
-
-    int i = ui_selected(ui);
-    if (i < 0)
-        return;
-    const Entry *e = &ui->list->items[i];
-
-    /* spelets logga (PIC0) till vänster under kortet, som titelloggan på PS5 – nederkanten
-     * står fast ovanför typetiketten */
-    if (ui->logo_cur && ui->bg_index == i) {
-        Texture *lg = ui->logo_cur;
-        float la = fade * smooth(ui->bg_fade) * (1 - smooth(ui->menu_anim));
-        gfx_tex(lg, MARGIN, 198 - lg->h, lg->w, lg->h, RGBA(255, 255, 255, (int)(255 * la)));
-    }
-
-    /* titeln bredvid kortet glider in när markeringen byts */
-    float la = smooth(ui->label_anim);
-    text_draw(SMALL_X + (1 - la) * 8, LABEL_Y, ui->label_size, 0, with_alpha(title_col, la * fade),
-              ALIGN_LEFT, ui->label);
-
-    /* nere till vänster: typetikett, spel-ID och startknapp (i linje med knapptipsen på y = 246) */
-    const char *type = type_name(e->type);
-    float bw = text_width(0.5f, 1, type) + 12;
-    float y = 206;
-    gfx_round_rect(MARGIN, y, bw, 15, 3, with_alpha(THEME_INK(th, pill_fill, LIGHT), 0.92f * fade));
-    text_draw(MARGIN + bw / 2, y + 11, 0.5f, 1, with_alpha(THEME_INK(th, pill_ink, DARK), fade), ALIGN_CENTER, type);
-    if (e->type != ENTRY_HOMEBREW && e->game_id[0])
-        text_draw(MARGIN + bw + 8, y + 11.5f, 0.62f, 0, with_alpha(dim_col, fade), ALIGN_LEFT, e->game_id);
-
-    if (ui->moving) { /* Flytta: ◀ ▶ Flytta   ✕ Klart i stället för Starta */
-        float hx = MARGIN, hy = 246;
-        float l[6] = { hx, hy, hx + 6, hy - 4.5f, hx + 6, hy + 4.5f };
-        float r[6] = { hx + 15, hy, hx + 9, hy - 4.5f, hx + 9, hy + 4.5f };
-        u32 arr = ink_over_art(th, th->ink ? th->ink->fg_hi : LIGHT, LIGHT, art_a);
-        gfx_fan(hx + 3, hy, l, 3, with_alpha(arr, 0.9f * fade));
-        gfx_fan(hx + 12, hy, r, 3, with_alpha(arr, 0.9f * fade));
-        hx += 21;
-        text_draw(hx, hy + 4.5f, 0.6f, 0, with_alpha(title_col, fade), ALIGN_LEFT, L(S_F_MOVE));
-        hx += text_width(0.6f, 0, L(S_F_MOVE)) + 14;
-        theme_button(th, hx + 6.5f, hy, 6.5f, ui->confirm_circle ? BTN_CIRCLE : BTN_CROSS, art_a > 0.3f,
-                     with_alpha(LIGHT, 0.9f * fade), with_alpha(DARK, fade));
-        text_draw(hx + 17, hy + 4.5f, 0.6f, 0, with_alpha(title_col, fade), ALIGN_LEFT, L(S_F_DONE));
-        return;
-    }
-    const char *go = L(S_LAUNCH);
-    float bx = MARGIN, by = 233, bh = 26;
-    float tw = text_width(0.66f, 0, go);
-    float w = 8 + 16 + 8 + tw + 14;
-    gfx_glow(bx, by + 2, w, bh, 6, RGBA(0, 0, 0, (int)(110 * fade)));
-    gfx_round_rect(bx, by, w, bh, bh / 2, with_alpha(THEME_INK(th, pill_fill, LIGHT), 0.95f * fade));
-    theme_button(th, bx + 8 + 8, by + bh / 2, 8, ui->confirm_circle ? BTN_CIRCLE : BTN_CROSS, 1,
-                 with_alpha(DARK, fade), with_alpha(LIGHT, fade));
-    text_draw(bx + 32, by + 17.5f, 0.66f, 0, with_alpha(THEME_INK(th, pill_ink, DARK), fade), ALIGN_LEFT, go);
-
-    /* □ Alternativ (inte för UMD-skivan) – på samma y = 246 som L R-tipsen till höger */
-    float oa = fade * (1 - smooth(ui->menu_anim));
-    float mx = bx + w + 16, my = by + bh / 2;
-    float ow = 13 + 6 + text_width(0.6f, 0, L(S_OPTIONS));
-    gfx_round_rect(mx - 9, my - 11, ow + 18, 22, 11,
-                   th->ink && !th->ink->dark && art_a <= 0.3f ? COLOR_ALPHA(th->ink->panel, (int)(225 * oa)) : RGBA(0, 0, 0, (int)(120 * oa)));
-    theme_button(th, mx + 6.5f, my, 6.5f, BTN_SQUARE, art_a > 0.3f, with_alpha(LIGHT, 0.9f * oa), with_alpha(DARK, oa));
-    text_draw(mx + 19, my + 4.5f, 0.6f, 0, with_alpha(title_col, oa), ALIGN_LEFT, L(S_OPTIONS));
 }
 
 /* Media-raden: tre PS5-kort för Musik, Bilder och Videor i samma stil som Games/Apps */
@@ -7182,56 +6996,17 @@ static void draw_categories(Ui *ui)
     draw_select_back(ui, sx + 18.0f, 250.0f, 1, a);
 }
 
-/* Control Center: ikonerna ritas med enkla former i färgen c, med "hål" i bakgrundsfärgen bg */
+/* Standby power menu glyphs (sleep moon and power icon), carved with background bg */
 static void draw_cc_glyph(int item, float cx, float cy, u32 c, u32 bg)
 {
-    switch (item) {
-    case CC_MUSIC:
-        draw_play_glyph(cx, cy, 8, music_state() == MUSIC_PLAYING, c);
-        break;
-    case CC_SLEEP: /* måne */
+    if (item == CC_SLEEP) { /* måne */
         gfx_circle(cx, cy, 8, c);
         gfx_circle(cx + 4, cy - 3, 6.8f, bg);
-        break;
-    case CC_STANDBY: /* [medhatk] Standby Screen clock glyph (circle + 12/3 o'clock hands) */
-        gfx_circle(cx, cy, 8.5f, c);
-        gfx_circle(cx, cy, 6.5f, bg);
-        gfx_round_rect(cx - 0.9f, cy - 5.0f, 1.8f, 5.9f, 0.9f, c);
-        gfx_round_rect(cx - 0.9f, cy - 0.9f, 4.9f, 1.8f, 0.9f, c);
-        break;
-    case CC_USB:
-        ui_draw_mask_icon(UI_ICON_CC_USB, cx, cy, c);
-        break;
-    case CC_FILES: /* mapp */
-        gfx_round_rect(cx - 9, cy - 7.5f, 8, 5, 1.5f, c);
-        gfx_round_rect(cx - 9, cy - 5, 18, 12, 2, c);
-        break;
-    case CC_SCREENSHOT: /* kamera */
-        gfx_round_rect(cx - 4, cy - 8, 8, 4, 1.5f, c);
-        gfx_round_rect(cx - 9.5f, cy - 5.5f, 19, 13, 2.5f, c);
-        gfx_circle(cx, cy + 1, 4.2f, bg);
-        gfx_circle(cx, cy + 1, 2.4f, c);
-        break;
-    case CC_SETTINGS: /* kugghjul */
-        ui_draw_mask_icon(UI_ICON_CC_GEAR, cx, cy, c);
-        break;
-    case CC_XMB:
-        text_draw(cx, cy + 4, 0.45f, 1, c, ALIGN_CENTER, "XMB");
-        break;
-    case CC_RESTART: { /* ring med pil */
-        gfx_circle(cx, cy, 8.5f, c);
-        gfx_circle(cx, cy, 6, bg);
-        gfx_rect(cx, cy - 10, 10, 8, bg);
-        float tri[6] = { cx - 1, cy - 12.5f, cx + 4.5f, cy - 7.25f, cx - 1, cy - 2 };
-        gfx_fan(cx + 1, cy - 7.25f, tri, 3, c);
-        break;
-    }
-    default: /* av/på-symbolen */
+    } else { /* av/på-symbolen */
         gfx_circle(cx, cy + 1, 8.5f, c);
         gfx_circle(cx, cy + 1, 6, bg);
         gfx_rect(cx - 3.5f, cy - 11, 7, 9, bg);
         gfx_round_rect(cx - 1.4f, cy - 10, 2.8f, 10, 1.4f, c);
-        break;
     }
 }
 
@@ -7620,18 +7395,6 @@ static void draw_rounded_tex(const Texture *tex, float x, float y, float w, floa
                     x, y + middle_y, w, middle_h, tint);
 }
 
-static void fmt_size_bytes(char *out, int size, u64 b)
-{
-    if (b >= 1024ULL * 1024 * 1024)
-        snprintf(out, size, "%.1f GB", (float)(b / (1024.0f * 1024.0f)) / 1024.0f);
-    else if (b >= 1024ULL * 1024)
-        snprintf(out, size, "%.1f MB", (float)b / (1024.0f * 1024.0f));
-    else if (b >= 1024ULL)
-        snprintf(out, size, "%u KB", (unsigned)(b / 1024ULL));
-    else
-        snprintf(out, size, "%u B", (unsigned)b);
-}
-
 static void draw_delete_confirm(const Ui *ui)
 {
     const Theme *th = theme_cur();
@@ -7668,7 +7431,7 @@ static void draw_delete_confirm(const Ui *ui)
 
     int is_ef0 = !strncasecmp(ui->del_entry.path, "ef0:", 4);
     char sz[32], meta_line[128];
-    fmt_size_bytes(sz, sizeof(sz), ui->del_size);
+    util_fmt_size(sz, sizeof(sz), ui->del_size);
     snprintf(meta_line, sizeof(meta_line), "%s  ·  %s  ·  %s",
              is_ef0 ? "ef0:" : "ms0:", L(is_ef0 ? S_F_INTERNAL : S_F_MS), sz);
     text_ellipsis(buf, sizeof(buf), meta_line, 0.48f, w - 32.0f);
@@ -7855,12 +7618,7 @@ void ui_draw(Ui *ui)
     } else if (view(ui)->count && ui->tab == TAB_LIBRARY) {
         draw_library(ui);
     } else if (view(ui)->count) {
-        if (ui->tab == TAB_GAMES || ui->tab == TAB_APPS)
-            draw_games_redesign(ui);
-        else {
-            draw_row(ui);
-            draw_details(ui);
-        }
+        draw_games_redesign(ui);
     } else {
         draw_empty(ui);
     }

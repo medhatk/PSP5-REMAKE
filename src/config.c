@@ -59,83 +59,94 @@ void config_load(const char *data_dir)
         int n = sceIoRead(fd, buf, sizeof(buf) - 1);
         sceIoClose(fd);
         buf[n > 0 ? n : 0] = 0;
-        const char *p;
         int legacy_sound_off = 0;
-        if ((p = strstr(buf, "sound=")))
-            legacy_sound_off = p[6] == '0';
-        if ((p = strstr(buf, "soundvol="))) {
-            int v = atoi(p + 9);
-            g_sound_vol = v < 0 ? 0 : v > 10 ? 10 : v;
+        char *line = buf;
+        while (*line) {
+            char *eol = line + strcspn(line, "\r\n");
+            char saved = *eol;
+            *eol = 0;
+            char *eq = strchr(line, '=');
+            if (eq) {
+                *eq = 0;
+                const char *k = line, *v = eq + 1;
+                if (!strcmp(k, "sound"))
+                    legacy_sound_off = v[0] == '0';
+                else if (!strcmp(k, "soundvol")) {
+                    int iv = atoi(v);
+                    g_sound_vol = iv < 0 ? 0 : iv > 10 ? 10 : iv;
+                } else if (!strcmp(k, "bootanim"))
+                    g_boot_anim = v[0] != '0';
+                else if (!strcmp(k, "lang"))
+                    g_lang_setting = lang_from_code(v);
+                else if (!strcmp(k, "theme"))
+                    g_theme = theme_from_code(v);
+                else if (!strcmp(k, "themeart"))
+                    g_theme_art = v[0] != '0';
+                else if (!strcmp(k, "hidedupes"))
+                    g_hide_dupes = v[0] != '0';
+                else if (!strcmp(k, "allgames"))
+                    g_all_games = v[0] != '0';
+                else if (!strcmp(k, "battery") && v[0] >= '0' && v[0] <= '2')
+                    g_battery = v[0] - '0';
+                else if (!strcmp(k, "charge_fx"))
+                    g_charge_fx = v[0] != '0';
+                else if (!strcmp(k, "previews"))
+                    g_previews = v[0] != '0';
+                else if (!strcmp(k, "shuffle"))
+                    g_shuffle = v[0] != '0';
+                else if (!strcmp(k, "screenoff") && v[0] >= '0' && v[0] <= '4')
+                    g_screen_off = v[0] - '0';
+                else if (!strcmp(k, "autosleep") && v[0] >= '0' && v[0] <= '4')
+                    g_auto_sleep = v[0] - '0';
+                else if (!strcmp(k, "autostandby") && v[0] >= '0' && v[0] <= '3')
+                    g_auto_standby = v[0] - '0';
+                else if (!strcmp(k, "slider_standby"))
+                    g_slider_standby = v[0] != '0';
+                else if (!strcmp(k, "dst") && v[0] >= '0' && v[0] <= '2')
+                    g_dt_dst = v[0] - '0';
+                else if (!strcmp(k, "datefmt") && v[0] >= '0' && v[0] <= '2')
+                    g_dt_date = v[0] - '0';
+                else if (!strcmp(k, "timefmt") && v[0] >= '0' && v[0] <= '1')
+                    g_dt_time = v[0] - '0';
+                else if (!strcmp(k, "tab_apps"))
+                    g_tab_apps = v[0] != '0';
+                else if (!strcmp(k, "tab_library"))
+                    g_tab_library = v[0] != '0';
+                else if (!strcmp(k, "tab_media"))
+                    g_tab_media = v[0] != '0';
+                else if (!strcmp(k, "media_music"))
+                    g_media_music = v[0] != '0';
+                else if (!strcmp(k, "media_pictures"))
+                    g_media_pictures = v[0] != '0';
+                else if (!strcmp(k, "media_videos"))
+                    g_media_videos = v[0] != '0';
+                else if (!strcmp(k, "launch_confirm"))
+                    g_launch_confirm = v[0] != '0';
+                else if (!strcmp(k, "reduce_motion"))
+                    g_reduce_motion = v[0] != '0';
+                else if (!strcmp(k, "backdrop_fx") && v[0] >= '0' && v[0] <= '3')
+                    g_backdrop_fx = v[0] - '0';
+                else if (!strcmp(k, "btn_triangle") && v[0] >= '0' && v[0] <= '2')
+                    g_btn_triangle = v[0] - '0';
+                else if (!strcmp(k, "btn_start") && v[0] >= '0' && v[0] <= '2')
+                    g_btn_start = v[0] - '0';
+                else if (!strcmp(k, "btn_select") && v[0] >= '0' && v[0] <= '1')
+                    g_btn_select = v[0] - '0';
+                else if (!strcmp(k, "wallpaper"))
+                    snprintf(g_wallpaper, sizeof(g_wallpaper), "%s", v);
+            }
+            if (!saved)
+                break;
+            line = eol + 1;
+            while (*line == '\r' || *line == '\n')
+                line++;
         }
         if (legacy_sound_off)
             g_sound_vol = 0;
         g_sound_on = 1;
-        if ((p = strstr(buf, "bootanim=")))
-            g_boot_anim = p[9] != '0';
-        if ((p = strstr(buf, "lang=")))
-            g_lang_setting = lang_from_code(p + 5);
-        if ((p = strstr(buf, "theme=")))
-            g_theme = theme_from_code(p + 6);
-        if ((p = strstr(buf, "themeart=")))
-            g_theme_art = p[9] != '0';
-        if ((p = strstr(buf, "hidedupes=")))
-            g_hide_dupes = p[10] != '0';
-        if ((p = strstr(buf, "allgames=")))
-            g_all_games = p[9] != '0';
-        if ((p = strstr(buf, "battery=")) && p[8] >= '0' && p[8] <= '2')
-            g_battery = p[8] - '0';
-        if ((p = strstr(buf, "charge_fx=")))
-            g_charge_fx = p[10] != '0';
-        if ((p = strstr(buf, "previews=")))
-            g_previews = p[9] != '0';
-        if ((p = strstr(buf, "shuffle=")))
-            g_shuffle = p[8] != '0';
-        if ((p = strstr(buf, "screenoff=")) && p[10] >= '0' && p[10] <= '4')
-            g_screen_off = p[10] - '0';
-        if ((p = strstr(buf, "autosleep=")) && p[10] >= '0' && p[10] <= '4')
-            g_auto_sleep = p[10] - '0';
-        if ((p = strstr(buf, "autostandby=")) && p[12] >= '0' && p[12] <= '3')
-            g_auto_standby = p[12] - '0';
-        if ((p = strstr(buf, "slider_standby=")))
-            g_slider_standby = p[15] != '0';
         g_control_center = 1;
-        if ((p = strstr(buf, "dst=")) && p[4] >= '0' && p[4] <= '2')
-            g_dt_dst = p[4] - '0';
-        if ((p = strstr(buf, "datefmt=")) && p[8] >= '0' && p[8] <= '2')
-            g_dt_date = p[8] - '0';
-        if ((p = strstr(buf, "timefmt=")) && p[8] >= '0' && p[8] <= '1')
-            g_dt_time = p[8] - '0';
-        if ((p = strstr(buf, "tab_apps=")))
-            g_tab_apps = p[9] != '0';
-        if ((p = strstr(buf, "tab_library=")))
-            g_tab_library = p[12] != '0';
-        if ((p = strstr(buf, "tab_media=")))
-            g_tab_media = p[10] != '0';
-        if ((p = strstr(buf, "media_music=")))
-            g_media_music = p[12] != '0';
-        if ((p = strstr(buf, "media_pictures=")))
-            g_media_pictures = p[15] != '0';
-        if ((p = strstr(buf, "media_videos=")))
-            g_media_videos = p[13] != '0';
         if (!g_media_music && !g_media_pictures && !g_media_videos)
             g_media_music = 1;
-        if ((p = strstr(buf, "launch_confirm=")))
-            g_launch_confirm = p[15] != '0';
-        if ((p = strstr(buf, "reduce_motion=")))
-            g_reduce_motion = p[14] != '0';
-        if ((p = strstr(buf, "backdrop_fx=")) && p[12] >= '0' && p[12] <= '3')
-            g_backdrop_fx = p[12] - '0';
-        if ((p = strstr(buf, "btn_triangle=")) && p[13] >= '0' && p[13] <= '2')
-            g_btn_triangle = p[13] - '0';
-        if ((p = strstr(buf, "btn_start=")) && p[10] >= '0' && p[10] <= '2')
-            g_btn_start = p[10] - '0';
-        if ((p = strstr(buf, "btn_select=")) && p[11] >= '0' && p[11] <= '1')
-            g_btn_select = p[11] - '0';
-        if ((p = strstr(buf, "wallpaper="))) {
-            p += 10;
-            int len = strcspn(p, "\r\n");
-            snprintf(g_wallpaper, sizeof(g_wallpaper), "%.*s", len, p);
-        }
     }
     lang_apply();
     if (!config_has_cc_shortcut(g_control_center, g_btn_triangle)) {
@@ -172,7 +183,11 @@ void config_save(const char *data_dir)
                      g_wallpaper);
     SceUID fd = sceIoOpen(path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
     if (fd >= 0) {
-        sceIoWrite(fd, buf, n);
+        if (n > 0) {
+            if (n >= (int)sizeof(buf))
+                n = (int)sizeof(buf) - 1;
+            sceIoWrite(fd, buf, n);
+        }
         sceIoClose(fd);
     }
 }

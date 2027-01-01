@@ -202,7 +202,6 @@ static void app_start(EntryList *list, Ui *ui, int boot)
     } else {
         scan_all(list, s_self, s_list_cache, NULL);
     }
-    logo_free(); /* frigör startloggans textur efter skanningen */
     Entry disc;
     int has_disc;
     if (umd_poll(&disc, &has_disc) && has_disc)
@@ -288,7 +287,6 @@ static void app_stop(EntryList *list, Ui *ui)
     sound_term();
     ui_free(ui);
     logs_term(); /* spola och stäng loggtråden innan USB/Filhanteraren/spelstart */
-    logo_free();
     theme_term();
     font_term();
     gfx_term();
@@ -364,6 +362,7 @@ static void usb_mode(void)
             break;
         t += 1 / 60.0f;
         osd_update(1 / 60.0f);
+        (void)osd_take_charge_wake();
 
         int state = blocked ? 0 : sys_usb_state();
         const Theme *th = theme_cur();
@@ -434,6 +433,7 @@ static void files_mode(void)
         if (dt > 0.05f)
             dt = 0.05f;
         osd_update(dt);
+        (void)osd_take_charge_wake();
         if (files_update(&in, dt))
             break;
         files_draw();
@@ -513,6 +513,7 @@ static int run_action(int action, EntryList *list, Ui *ui)
             if (g_ingame_home)
                 homeplugin_write_cfg();
             set_ingame_mark();
+            sceKernelDelayThread(50 * 1000); /* flush Memory Stick writes before exec */
             launch_entry(&e);
             sceIoRemove(INGAME_MARK);
         } else if (open_act == FO_MUSIC) {
@@ -782,8 +783,9 @@ int main(int argc, char *argv[])
     if (s_safe) {
         delete_dir_files(s_cache_dir); /* en trasig cachefil ska inte kunna stoppa starten */
         sound_skip_boot();
+    } else if (sys_has_ark()) {
+        homeplugin_sync(); /* keep psp5_home.prx, home.cfg, and umd runlevel synced when enabled */
     }
-    homeplugin_sync(); /* keep psp5_home.prx, home.cfg, and umd runlevel synced when enabled */
 
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
@@ -1108,6 +1110,7 @@ int main(int argc, char *argv[])
             if (g_ingame_home)
                 homeplugin_write_cfg();
             set_ingame_mark();
+            sceKernelDelayThread(50 * 1000); /* flush Memory Stick writes before exec */
             launch_entry(&chosen);
             /* hit kommer vi bara om starten misslyckades */
             sceIoRemove(INGAME_MARK);

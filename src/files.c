@@ -23,6 +23,7 @@
 #include "config.h"
 #include "datetime.h"
 #include "ui.h"
+#include "util.h"
 
 #define LIST_X   24.0f
 #define LIST_W   432.0f
@@ -167,13 +168,6 @@ static int is_inside(const char *path, const char *dir)
     return !strncasecmp(path, dir, n) && (path[n] == 0 || path[n] == '/');
 }
 
-static u32 pack_time_dt(const ScePspDateTime *t)
-{
-    if (!t || t->year < 1980 || t->year > 2043 || t->month < 1 || t->month > 12 || t->day < 1 || t->day > 31)
-        return 0;
-    return dt_pack(t->year, t->month, t->day, t->hour, t->minute, t->second);
-}
-
 static int dev_present(const char *root)
 {
     SceUID d = sceIoDopen(root);
@@ -196,18 +190,6 @@ static int dev_space(const char *path, u64 *free_b, u64 *total_b)
     *free_b = (u64)info.free_clusters * cluster;
     *total_b = (u64)info.max_clusters * cluster;
     return 1;
-}
-
-static void fmt_size(char *out, int size, u64 b)
-{
-    if (b >= 1024ull * 1024 * 1024)
-        snprintf(out, size, "%.1f GB", (float)(b / (1024.0f * 1024.0f)) / 1024.0f);
-    else if (b >= 1024 * 1024)
-        snprintf(out, size, "%.1f MB", (float)b / (1024.0f * 1024.0f));
-    else if (b >= 1024)
-        snprintf(out, size, "%u KB", (unsigned)(b / 1024));
-    else
-        snprintf(out, size, "%u B", (unsigned)b);
 }
 
 static int valid_name(const char *s)
@@ -244,7 +226,7 @@ static int read_dir(const char *path, FileEntry **out)
             snprintf(e->name, sizeof(e->name), "%s", ent.d_name);
             e->kind = FIO_S_ISDIR(ent.d_stat.st_mode) ? KIND_DIR : KIND_FILE;
             e->bytes = ent.d_stat.st_size;
-            e->mtime = pack_time_dt(&ent.d_stat.sce_st_mtime);
+            e->mtime = util_pack_time_dt(&ent.d_stat.sce_st_mtime);
         }
         memset(&ent, 0, sizeof(ent));
     }
@@ -319,34 +301,11 @@ static void tree_size(const char *path, int is_dir, u64 bytes, u64 *total_bytes,
     free(list);
 }
 
-static void clear_readonly(const char *path)
-{
-    SceIoStat st;
-    memset(&st, 0, sizeof(st));
-    if (sceIoGetstat(path, &st) < 0)
-        return;
-    st.st_mode |= 0777;
-    st.st_attr &= ~0x01u; /* FAT read-only bit */
-    sceIoChstat(path, &st,
-#ifdef FIO_CST_MODE
-                FIO_CST_MODE
-#else
-                0x0001
-#endif
-                |
-#ifdef FIO_CST_ATTR
-                FIO_CST_ATTR
-#else
-                0x0002
-#endif
-    );
-}
-
 static int remove_file_retry(const char *path)
 {
     if (sceIoRemove(path) >= 0)
         return 1;
-    clear_readonly(path);
+    util_clear_readonly(path);
     return sceIoRemove(path) >= 0;
 }
 
@@ -354,7 +313,7 @@ static int remove_dir_retry(const char *path)
 {
     if (sceIoRmdir(path) >= 0)
         return 1;
-    clear_readonly(path);
+    util_clear_readonly(path);
     return sceIoRmdir(path) >= 0;
 }
 
@@ -545,7 +504,7 @@ static int process_item(const char *src, const char *dst_dir, const char *target
         return R_FAILED;
     int src_dir = FIO_S_ISDIR(src_st.st_mode) != 0;
     u64 src_size = src_st.st_size;
-    u32 src_time = pack_time_dt(&src_st.sce_st_mtime);
+    u32 src_time = util_pack_time_dt(&src_st.sce_st_mtime);
 
     snprintf(W.current, sizeof(W.current), "%s", target_name);
 
@@ -577,7 +536,7 @@ static int process_item(const char *src, const char *dst_dir, const char *target
     if (exists) {
         int dst_dir_flag = FIO_S_ISDIR(dst_st.st_mode) != 0;
         u64 dst_size = dst_st.st_size;
-        u32 dst_time = pack_time_dt(&dst_st.sce_st_mtime);
+        u32 dst_time = util_pack_time_dt(&dst_st.sce_st_mtime);
         int kind = (!src_dir && !dst_dir_flag) ? CONF_FILE_FILE
                  : (src_dir && dst_dir_flag)   ? CONF_DIR_DIR
                                                : CONF_TYPE_MISMATCH;
@@ -826,7 +785,7 @@ static void load(const char *select, int fallback)
             u64 f, t;
             if (dev_space(e->name, &f, &t)) {
                 char num[24];
-                fmt_size(num, sizeof(num), f);
+                util_fmt_size(num, sizeof(num), f);
                 snprintf(e->size, sizeof(e->size), L(S_F_FREE), num);
             }
             e->kind = KIND_DEVICE;
@@ -850,7 +809,7 @@ static void load(const char *select, int fallback)
             FileEntry *e = &s_items[i];
             text_ellipsis(e->shown, sizeof(e->shown), e->name, 0.58f, LIST_W - 130);
             if (e->kind == KIND_FILE)
-                fmt_size(e->size, sizeof(e->size), e->bytes);
+                util_fmt_size(e->size, sizeof(e->size), e->bytes);
         }
         dev_space(s_path, &s_free, &s_total);
     }
@@ -1125,6 +1084,11 @@ static void rename_selected(void)
     memset(&st, 0, sizeof(st));
     if (sceIoGetstat(to, &st) >= 0) {
         /* Tillåt aldrig att ersätta en mapp eller ersätta en fil med en mapp */
+        if (s_items[idx].kind == KIND_DIR && FIO_S_ISDIR(st.st_mode)) {
+            toast(L(S_F_DIR_EXISTS));
+            sound_play(SND_ERROR);
+            return;
+        }
         if (s_items[idx].kind == KIND_DIR || FIO_S_ISDIR(st.st_mode)) {
             toast(L(S_F_TYPE_CONFLICT));
             sound_play(SND_ERROR);
@@ -1136,7 +1100,7 @@ static void rename_selected(void)
         s_ren_src_size = s_items[idx].bytes;
         s_ren_dst_size = st.st_size;
         s_ren_src_time = s_items[idx].mtime;
-        s_ren_dst_time = pack_time_dt(&st.sce_st_mtime);
+        s_ren_dst_time = util_pack_time_dt(&st.sce_st_mtime);
         open_menu(M_RENAME_CONFLICT);
         return;
     }
@@ -1588,7 +1552,7 @@ static void fmt_conflict_meta(char *out, int size, const char *tag, int is_dir, 
             snprintf(out, size, "%s", tag);
     } else {
         char sbuf[24];
-        fmt_size(sbuf, sizeof(sbuf), bytes);
+        util_fmt_size(sbuf, sizeof(sbuf), bytes);
         if (tbuf[0])
             snprintf(out, size, "%s: %s · %s", tag, sbuf, tbuf);
         else
@@ -1867,8 +1831,8 @@ static void draw_header(const Theme *t, float a, float slide)
     text_draw(LIST_X + 4 + slide, 34, 0.95f, 0, main, ALIGN_LEFT, L(S_FILES));
     if (s_total) { /* ledigt utrymme och en tunn stapel, som PS5:s lagringsvy */
         char num[24], tot[24], free_txt[48], line[72];
-        fmt_size(num, sizeof(num), s_free);
-        fmt_size(tot, sizeof(tot), s_total);
+        util_fmt_size(num, sizeof(num), s_free);
+        util_fmt_size(tot, sizeof(tot), s_total);
         snprintf(free_txt, sizeof(free_txt), L(S_F_FREE), num);
         snprintf(line, sizeof(line), "%s / %s", free_txt, tot);
         float right = LIST_X + LIST_W;

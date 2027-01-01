@@ -18,6 +18,7 @@
 #include "system.h"
 #include "theme.h"
 #include "ui.h"
+#include "util.h"
 
 #define MAX_SFO_SIZE   (64 * 1024)
 #define MAX_ICON_SIZE  (512 * 1024)
@@ -179,25 +180,6 @@ static void show_toast(const char *msg)
 {
     snprintf(S.toast, sizeof(S.toast), "%s", msg);
     S.toast_time = 2.6f;
-}
-
-static void fmt_size(char *out, int size, u64 b)
-{
-    if (b >= 1024ULL * 1024 * 1024)
-        snprintf(out, size, "%.1f GB", (float)(b / (1024.0f * 1024.0f)) / 1024.0f);
-    else if (b >= 1024ULL * 1024)
-        snprintf(out, size, "%.1f MB", (float)b / (1024.0f * 1024.0f));
-    else if (b >= 1024)
-        snprintf(out, size, "%u KB", (unsigned)(b / 1024));
-    else
-        snprintf(out, size, "%u B", (unsigned)b);
-}
-
-static u32 pack_time_dt(const ScePspDateTime *t)
-{
-    if (!t || t->year < 1980 || t->year > 2043 || t->month < 1 || t->month > 12 || t->day < 1 || t->day > 31)
-        return 0;
-    return dt_pack(t->year, t->month, t->day, t->hour, t->minute, t->second);
 }
 
 static void strip_marks(char *s)
@@ -416,34 +398,11 @@ static void measure_start(void)
 /* ---------------------------------------------------------------------- */
 /* Safe deletion */
 
-static void clear_readonly(const char *path)
-{
-    SceIoStat st;
-    memset(&st, 0, sizeof(st));
-    if (sceIoGetstat(path, &st) < 0)
-        return;
-    st.st_mode |= 0777;
-    st.st_attr &= ~0x01u; /* FAT read-only bit */
-    sceIoChstat(path, &st,
-#ifdef FIO_CST_MODE
-                FIO_CST_MODE
-#else
-                0x0001
-#endif
-                |
-#ifdef FIO_CST_ATTR
-                FIO_CST_ATTR
-#else
-                0x0002
-#endif
-    );
-}
-
 static int remove_file_retry(const char *path)
 {
     if (sceIoRemove(path) >= 0)
         return 1;
-    clear_readonly(path);
+    util_clear_readonly(path);
     return sceIoRemove(path) >= 0;
 }
 
@@ -451,7 +410,7 @@ static int remove_dir_retry(const char *path)
 {
     if (sceIoRmdir(path) >= 0)
         return 1;
-    clear_readonly(path);
+    util_clear_readonly(path);
     return sceIoRmdir(path) >= 0;
 }
 
@@ -631,7 +590,7 @@ static void scan_savedata_dir(const char *root, u8 storage)
             snprintf(e->folder, sizeof(e->folder), "%s", ent.d_name);
             snprintf(e->path, sizeof(e->path), "%s", full_path);
             e->storage = storage;
-            e->mtime = pack_time_dt(&ent.d_stat.sce_st_mtime);
+            e->mtime = util_pack_time_dt(&ent.d_stat.sce_st_mtime);
             e->is_protected = is_ark_protected(e->path, e->folder) ? 1 : 0;
 
             char sfo_path[300], icon_path[300];
@@ -645,7 +604,7 @@ static void scan_savedata_dir(const char *root, u8 storage)
             SceIoStat st;
             memset(&st, 0, sizeof(st));
             if (sfo_path[0] && sceIoGetstat(sfo_path, &st) >= 0) {
-                u32 mt = pack_time_dt(&st.sce_st_mtime);
+                u32 mt = util_pack_time_dt(&st.sce_st_mtime);
                 if (mt)
                     e->mtime = mt;
                 if (st.st_size > 0 && st.st_size <= MAX_SFO_SIZE) {
@@ -997,7 +956,7 @@ static void build_details(int all_idx)
     u8 status = e->status;
     entry_measure_snapshot(all_idx, &measured, &size_bytes, &file_count, &status);
     if (measured) {
-        fmt_size(sz_buf, sizeof(sz_buf), size_bytes);
+        util_fmt_size(sz_buf, sizeof(sz_buf), size_bytes);
         snprintf(fc_buf, sizeof(fc_buf), "%u", (unsigned)file_count);
     } else {
         snprintf(sz_buf, sizeof(sz_buf), "%s", L(S_SD_CALCULATING));
@@ -1564,7 +1523,7 @@ static void draw_list_view(const Theme *th, float a, float slide)
 
         char sz[24] = "...";
         if (measured)
-            fmt_size(sz, sizeof(sz), size_bytes);
+            util_fmt_size(sz, sizeof(sz), size_bytes);
         float sz_w = text_width(0.45f, 0, sz);
         text_draw(right_x, y + 27.5f, 0.45f, 0, dim_c, ALIGN_RIGHT, sz);
 
@@ -1619,7 +1578,7 @@ static void draw_list_view(const Theme *th, float a, float slide)
     if (cur->mtime)
         dt_text_stored(dt_buf, sizeof(dt_buf), cur->mtime);
     if (cur_measured)
-        fmt_size(sz_buf, sizeof(sz_buf), cur_size);
+        util_fmt_size(sz_buf, sizeof(sz_buf), cur_size);
     else
         snprintf(sz_buf, sizeof(sz_buf), "...");
     char meta_line[64];
@@ -1798,7 +1757,7 @@ static void draw_confirm_modal(const Theme *th)
 
     char sub[160], sz[24];
     if (e->measured)
-        fmt_size(sz, sizeof(sz), e->size_bytes);
+        util_fmt_size(sz, sizeof(sz), e->size_bytes);
     else
         snprintf(sz, sizeof(sz), "%s", L(S_SD_CALCULATING));
     if (e->save_title[0])
